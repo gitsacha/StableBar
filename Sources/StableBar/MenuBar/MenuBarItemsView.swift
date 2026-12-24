@@ -11,6 +11,7 @@ struct MenuBarItemsView: View {
     let symbol: String
     let toggleRow: (NSView) -> Void
     let hoverRow: (Bool, NSView) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shown = widget.shownMenuBarItems
@@ -19,6 +20,11 @@ struct MenuBarItemsView: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { position, entry in
                 switch entry {
                 case .symbol:
+                    let recent = widget.recent > 0 ? widget.recentMenuBarItems(store.appMenu.activity.recent, among: store.appMenu.menuBarItems) : []
+                    ForEach(recent, id: \.key) { item in
+                        itemCell(item, icon: nil, live: widget.menuBarItemDisplay == .live ? store.appMenu.mirror.images[item.key] : nil, openAnchor: openAnchor)
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
                     MenuBarItemCell(appearance: appearance, padding: cellPadding, openAnchor: openAnchor, click: toggleRow) { anchor, inside in
                         if inside, switches(to: anchor) { toggleRow(anchor) }
                         hoverRow(inside, anchor)
@@ -36,6 +42,7 @@ struct MenuBarItemsView: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
+        .animation(reduceMotion ? nil : .snappy, value: store.appMenu.activity.recent)
         .onHover { if $0 { Task { await store.appMenu.readMenuBarItems(requestingAccess: false) } } }
     }
 

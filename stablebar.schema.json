@@ -2007,6 +2007,21 @@
           },
           "description": "The order of the items in a menuBarItems widget's row, as dragging them with Command held sets it. Items it doesn't name follow in menu bar order. Omit or null for menu bar order."
         },
+        "recent": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "$ref": "#/definitions/reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many recently clicked or changed menu bar items a menuBarItems widget shows beside its symbol, each for ten minutes. Omit or 0 for none."
+        },
         "tiles": {
           "type": [
             "array",

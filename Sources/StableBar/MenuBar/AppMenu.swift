@@ -61,6 +61,7 @@ final class AppMenu: NSObject {
     @ObservationIgnored private var usesSampleMenuBarItems = false
     @ObservationIgnored let mirror: MenuBarItemMirror
     @ObservationIgnored let tracking = AppMenuTracking()
+    @ObservationIgnored let activity = MenuBarItemActivity()
     @ObservationIgnored var hidesMenuBar = false {
         didSet { if hidesMenuBar != oldValue { menuBar.setHidden(hidesMenuBar) } }
     }
@@ -85,6 +86,8 @@ final class AppMenu: NSObject {
         super.init()
         mirror.items = { [weak self] in self?.menuBarItems ?? [] }
         mirror.requestRead = { [weak self] in self?.refreshLiveItems() }
+        mirror.changed = { [weak self] in self?.activity.changed($0) }
+        activity.read = { [weak self] in _ = await self?.readMenuBarItems(requestingAccess: false) }
     }
 
     /// MenuBarAgent moves hosted buttons after activation. Reread the elements
@@ -304,7 +307,8 @@ final class AppMenu: NSObject {
     }
 
     func popup(forMenuBarItem element: AXUIElement) -> PopupConfiguration {
-        Self.popup(entries(of: element))
+        clicked(element)
+        return Self.popup(entries(of: element))
     }
 
     func showSampleMenuBarItems(_ items: [MenuBarItem]) {
@@ -330,19 +334,25 @@ final class AppMenu: NSObject {
         guard generation > publishedGeneration, !Task.isCancelled, revealedPresses == 0 else { return true }
         publishedGeneration = generation
         let displayBounds = activeDisplayBounds()
-        let found: [MenuBarItem] = items.sorted { $0.frame.midX < $1.frame.midX }.compactMap { item in
+        var looks: [String: RecentMenuBarItems.Look] = [:]
+        let read: [MenuBarItem] = items.sorted { $0.frame.midX < $1.frame.midX }.compactMap { item in
             guard let app = menuBarItemApp(pid: item.pid, in: apps),
                   let display = menuBarDisplay(of: item.frame, in: displayBounds) else { return nil }
             // Time Machine's item has neither an identifier nor a description, and SystemUIServer, which draws it, has no other such item.
             let timeMachine = app.bundleIdentifier == "com.apple.systemuiserver" && item.identifier == nil && item.description == nil
             let identifier = timeMachine ? "com.apple.menuextra.TimeMachine" : item.identifier
             let title = timeMachine ? "Time Machine" : item.description ?? app.localizedName ?? ""
-            return MenuBarItem(entry: AppMenuEntry(title: title, element: item.element, isEnabled: true, isChecked: false, hasSubmenu: item.hasMenu,
+            let found = MenuBarItem(entry: AppMenuEntry(title: title, element: item.element, isEnabled: true, isChecked: false, hasSubmenu: item.hasMenu,
                                                    icon: menuBarIcon(identifier: identifier, app: app), menuBarDisplay: display),
                                bundleID: app.bundleIdentifier, appName: app.localizedName ?? "", identifier: identifier,
                                width: item.frame.width)
+            looks[found.key] = RecentMenuBarItems.Look(title: title, width: Int(item.frame.width.rounded()))
+            return found
         }
-        if mirror.acceptsSnapshot(found, isRunning: { apps[$0] != nil }) { menuBarItems = found }
+        guard mirror.acceptsSnapshot(read, isRunning: { apps[$0] != nil }) else { return true }
+        // The regular readings mostly find what's already shown, which needs no redraw.
+        if !activity.isOn || !read.elementsEqual(menuBarItems, by: { $0.isSame(as: $1) }) { menuBarItems = read }
+        activity.found(looks)
         return true
     }
 
@@ -363,9 +373,14 @@ final class AppMenu: NSObject {
                                   layout: PopupBlock(content: .menuBarItems(row, mirror: mirror)))
     }
 
+    private func clicked(_ element: AXUIElement) {
+        if let item = menuBarItems.first(where: { CFEqual($0.entry.element, element) }) { activity.clicked(item) }
+    }
+
     /// Presses a menu's entry, or clicks an item in the macOS menu bar with `modifiers` held.
     func press(_ entry: AppMenuEntry, modifiers: NSEvent.ModifierFlags = []) {
         let element = entry.element
+        clicked(element)
         if let display = entry.menuBarDisplay {
             pressInMenuBar(element, on: display, modifiers: modifiers)
         } else {
@@ -400,6 +415,7 @@ final class AppMenu: NSObject {
     /// It waits for the right button to come up first, so that a menu the click opens isn't open under a held button.
     func rightClick(_ entry: AppMenuEntry, modifiers: NSEvent.ModifierFlags = []) {
         guard let display = entry.menuBarDisplay else { return press(entry) }
+        clicked(entry.element)
         let mouse = mouse, sleep = sleep
         Task {
             let released = await Task.detached {
@@ -498,6 +514,11 @@ struct MenuBarItem {
 
     /// Names the item among those in the menu bar.
     var key: String { "\(bundleID ?? appName) \(identifier ?? entry.title)" }
+
+    func isSame(as other: MenuBarItem) -> Bool {
+        key == other.key && entry.title == other.entry.title && entry.hasSubmenu == other.entry.hasSubmenu && width == other.width
+            && entry.menuBarDisplay == other.entry.menuBarDisplay && CFEqual(entry.element, other.entry.element)
+    }
 }
 
 /// How a menu bar item on the bar draws: its app's icon, or a copy of the item as macOS draws it.

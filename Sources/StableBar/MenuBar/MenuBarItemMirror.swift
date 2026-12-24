@@ -17,6 +17,12 @@ final class MenuBarItemMirror {
     @ObservationIgnored var row: Set<String> = [] {
         didSet { if row != oldValue { itemsChanged() } }
     }
+    /// Copies every item, not only the ones shown live, to hear of the ones that change.
+    @ObservationIgnored var copiesAll = false {
+        didSet { if copiesAll != oldValue { itemsChanged() } }
+    }
+    /// Gets the keys of the items that look different from their last copy.
+    @ObservationIgnored var changed: ([String]) -> Void = { _ in }
     @ObservationIgnored var items: () -> [MenuBarItem] = { [] }
     @ObservationIgnored private let readAttribute: @Sendable (String, AXUIElement) -> CFTypeRef?
     @ObservationIgnored private var timer: Timer?
@@ -28,7 +34,7 @@ final class MenuBarItemMirror {
     @ObservationIgnored private var retryPending = false
     @ObservationIgnored private var gap = MenuBarSnapshotGap()
 
-    var live: Bool { !references.isEmpty || !row.isEmpty }
+    var live: Bool { copiesAll || !references.isEmpty || !row.isEmpty }
 
     private func requested(_ item: MenuBarItem) -> Bool {
         row.contains(item.key) || references.contains { $0.matches(item) }
@@ -79,7 +85,7 @@ final class MenuBarItemMirror {
                 timer = nil
             case .copy:
                 Task {
-                    let targets = items().filter { requested($0) }
+                    let targets = items().filter { copiesAll || requested($0) }
                         .map { Target(key: $0.key, element: $0.entry.element) }
                     let images = gap.waiting ? [:] : await copies(of: targets)
                     perform(refresh.handle(.copied), copied: Dictionary(targets.map { ($0.key, images[$0.key]) }) { first, _ in first })
@@ -94,7 +100,11 @@ final class MenuBarItemMirror {
                 let retained = history.update(requested: allowed ? Set(copied.keys) : [], received: Set(fresh.keys), at: now)
                 var next = images.filter { !copied.keys.contains($0.key) || retained.contains($0.key) }
                 for (key, image) in fresh where retained.contains(key) { next[key] = image }
-                if next != images { images = next }
+                if next != images {
+                    let differing = next.filter { key, image in images[key].map { $0 != image } ?? false }.map(\.key)
+                    images = next
+                    if !differing.isEmpty { changed(differing) }
+                }
                 // One extra AX read per miss. A permanently folded item must not
                 // start an additional polling loop.
                 if !gap.waiting {
@@ -155,7 +165,10 @@ final class MenuBarItemMirror {
                 if failed && result.count < drawn.count { effects += listing.handle(.captureFailed) }
             }
         }
-        return result
+        guard !result.isEmpty else { return [:] }
+        // Items that moved meanwhile were cut out of the wrong place, so they keep their last copies.
+        let now = (try? await BlockingWork.run { places(of: targets.filter { drawn[$0.key] != nil }, readAttribute) }) ?? [:]
+        return result.filter { now[$0.key] == drawn[$0.key] }
     }
 
     private func listWindows() async -> [MenuBarWindowListing.Window] {
@@ -187,6 +200,10 @@ final class MenuBarItemMirror {
         }) else { return nil }
         return processed.mapValues(MenuBarItemImage.init)
     }
+}
+
+private func places(of targets: [Target], _ readAttribute: (String, AXUIElement) -> CFTypeRef?) -> [String: CGRect] {
+    targets.reduce(into: [:]) { $0[$1.key] = frame(of: $1.element, readAttribute) }
 }
 
 /// An item to copy. Accessibility elements can be read from any thread.

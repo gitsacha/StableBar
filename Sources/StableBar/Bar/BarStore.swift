@@ -161,8 +161,10 @@ final class BarStore: NSObject {
             SpringClock.shared.sounds = next.bar.sounds ? ControlSounds.shared : nil
             self.managesConnections = true
             self.appWatcher.readAppMenu()
+            self.appMenu.activity.setOn(next.showsRecentMenuBarItems)
             self.appWatcher.readMenuBarItems()
             self.appMenu.mirror.references = next.liveMenuBarItems
+            self.appMenu.mirror.copiesAll = next.showsRecentMenuBarItems
             self.barPresentation.preparePresentations()
         }
         if let animation = BarStore.profileChangeAnimation(next.bar, profilesChange: profilesChange, editing: barEditing.isActive,
@@ -289,6 +291,8 @@ final class BarStore: NSObject {
         appWatcher.stop()
         appMenu.read(nil)
         appMenu.mirror.references = []
+        appMenu.mirror.copiesAll = false
+        appMenu.activity.setOn(false)
         configurationStore.reloadTask?.cancel()
         configurationStore.configurationWatcher.stop()
         workspaceStore.stop()

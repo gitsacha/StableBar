@@ -1,0 +1,75 @@
+import AppKit
+import ApplicationServices
+import Testing
+@testable import StableBar
+
+private let start = Date(timeIntervalSince1970: 1_000_000)
+private func look(_ title: String = "App", _ width: Int = 30) -> RecentMenuBarItems.Look { .init(title: title, width: width) }
+
+@Test func recentItemsComeFromClicksAndLeaveAfterTenMinutes() {
+    var items = RecentMenuBarItems()
+    items.clicked("a", at: start)
+    items.clicked("b", at: start + 60)
+    #expect(items.keys(at: start + 60) == ["b", "a"])
+    items.clicked("a", at: start + 90)
+    #expect(items.keys(at: start + 90) == ["a", "b"])
+    #expect(items.keys(at: start + 665) == ["a"])
+    #expect(items.keys(at: start + 700).isEmpty)
+}
+
+@Test func recentItemsNoticeChangesButNotTheFirstReading() {
+    var items = RecentMenuBarItems()
+    items.read(["a": look(), "b": look()], at: start)
+    #expect(items.keys(at: start).isEmpty)
+    items.read(["a": look("App, 2 new"), "b": look()], at: start + 5)
+    #expect(items.keys(at: start + 5) == ["a"])
+    items.read(["a": look("App, 2 new"), "b": look("App", 48), "c": look()], at: start + 10)
+    #expect(Set(items.keys(at: start + 10)) == ["a", "b", "c"])
+}
+
+@Test func recentItemsIgnoreFoldsTimeoutsAndLayoutChanges() {
+    var items = RecentMenuBarItems()
+    items.read(["a": look(), "b": look(), "c": look(), "d": look()], at: start)
+    items.read(["a": look("App", 0), "b": look(), "c": look(), "d": look()], at: start + 5)
+    items.read(["a": look(), "c": look(), "d": look()], at: start + 10)
+    items.read([:], at: start + 12)
+    items.read(["a": look(), "b": look(), "c": look(), "d": look()], at: start + 15)
+    items.read(["a": look("App", 40), "b": look("App", 40), "c": look("App", 40), "d": look("App", 40)], at: start + 20)
+    #expect(items.keys(at: start + 20).isEmpty)
+}
+
+@Test func recentItemsNoticeAFewChangedPictures() {
+    var items = RecentMenuBarItems()
+    items.changed(["a"], at: start)
+    items.changed(["b", "c", "d", "e"], at: start + 2)
+    #expect(items.keys(at: start + 2) == ["a"])
+}
+
+@Test func anItemBackAfterAnAbsenceIsRecent() {
+    var items = RecentMenuBarItems()
+    items.read(["a": look(), "camera": look()], at: start)
+    items.read(["a": look()], at: start + 5)
+    items.read(["a": look(), "camera": look()], at: start + 60)
+    #expect(items.keys(at: start + 60) == ["camera"])
+    items.read(["a": look(), "camera": look()], at: start + 4000)
+    #expect(items.keys(at: start + 4000).isEmpty)
+}
+
+@Test @MainActor func theBarShowsTheLatestItemsInMenuBarOrder() throws {
+    let icon = NSImage(systemSymbolName: "circle", accessibilityDescription: nil)!
+    let items = ["one", "two", "three", "four"].map {
+        MenuBarItem(entry: AppMenuEntry(title: $0, element: AXUIElementCreateSystemWide(), isEnabled: true, isChecked: false, hasSubmenu: false, icon: icon),
+                    bundleID: $0, appName: $0, identifier: nil)
+    }
+    let json = #"{"widgets":[{"id":"items","type":"menuBarItems","position":"right","recent":2,"shown":[{"app":"four"}],"hidden":[{"app":"three"}]}]}"#
+    let url = FileManager.default.temporaryDirectory.appending(path: "recent-items-\(UUID().uuidString).json")
+    var loader = ConfigurationLoader()
+    let configuration = try loader.load(url, data: Data(json.utf8))
+    let widget = try #require(configuration.widgets.first)
+    #expect(configuration.showsRecentMenuBarItems)
+    #expect(widget.recentMenuBarItems(["four four", "three three", "two two", "one one"], among: items).map(\.appName) == ["one", "two"])
+    #expect(throws: (any Error).self) {
+        var loader = ConfigurationLoader()
+        _ = try loader.load(url, data: Data(json.replacing("\"recent\":2", with: "\"recent\":-1").utf8))
+    }
+}

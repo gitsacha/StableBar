@@ -595,13 +595,15 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
     var joinedRule: WidgetGroupMember?
     let priority: Int
     let overflow: WidgetOverflow
+    /// How many recently used or changed menu bar items a `menuBarItems` widget shows beside its symbol.
+    let recent: Int
     let rules: [StyleRule]
     let transition: WidgetTransition?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, role, position, type, icon, tooltip, onClick, open, menu, popup, popupName, style, format, text, command, interval
         case display, layout, hoverLayout, overlay, animation, workspace, events, environment, timeout, actions, enabled, provider, group, autoGroup, priority, overflow, rules, transition
-        case expandOnHover, displayMode, openOnHover, rightClickInMenuBar, itemDisplay, shown, hidden, columns, rowOrder, tiles, details, hideWhenIdle, timeZone, weekNumbers, click, background, popupBackground, tooltipBackground
+        case expandOnHover, displayMode, openOnHover, rightClickInMenuBar, itemDisplay, shown, hidden, columns, rowOrder, recent, tiles, details, hideWhenIdle, timeZone, weekNumbers, click, background, popupBackground, tooltipBackground
         case dock, apps
     }
 
@@ -664,6 +666,10 @@ struct WidgetConfiguration: Decodable, Identifiable, Sendable {
         autoGroup = try values.decodeIfPresent(Bool.self, forKey: .autoGroup) ?? true
         priority = try values.decodeIfPresent(Int.self, forKey: .priority) ?? 0
         overflow = try values.decodeIfPresent(WidgetOverflow.self, forKey: .overflow) ?? .automatic
+        recent = try values.decodeIfPresent(Int.self, forKey: .recent) ?? 0
+        guard recent >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: .recent, in: values, debugDescription: "Use 0 or more recent menu bar items.")
+        }
         rules = try values.decodeIfPresent([StyleRule].self, forKey: .rules) ?? []
         transition = try values.decodeIfPresent(WidgetTransition.self, forKey: .transition)
         let type = try values.decode(String.self, forKey: .type)
@@ -769,11 +775,25 @@ extension WidgetConfiguration {
 
     var drawsMenuBarItems: Bool {
         guard case .menuBarItems = content, layout == nil else { return false }
-        return shownMenuBarItems != [.symbol]
+        return shownMenuBarItems != [.symbol] || recent > 0
+    }
+
+    /// The items beside the symbol: the latest `recent` of `keys` that aren't on the bar already or hidden, in menu bar order.
+    func recentMenuBarItems(_ keys: [String], among items: [MenuBarItem]) -> [MenuBarItem] {
+        guard case let .menuBarItems(_, _, _, _, hidden, _, _) = content, recent > 0 else { return [] }
+        let leftOut = shownMenuBarItems.references + hidden.references
+        let candidates = items.filter { item in !leftOut.contains { $0.matches(item) } }
+        let latest = Set(keys.filter { key in candidates.contains { $0.key == key } }.prefix(recent))
+        return candidates.filter { latest.contains($0.key) }
     }
 }
 
 extension Configuration {
+    /// Whether a bar shows recently used or changed menu bar items, on any screen.
+    var showsRecentMenuBarItems: Bool {
+        ([self] + screenLooks.values).contains { look in look.widgets.contains { $0.enabled && $0.drawsMenuBarItems && $0.recent > 0 } }
+    }
+
     /// The menu bar items a bar draws as macOS does, on any screen.
     var liveMenuBarItems: [MenuBarItemReference] {
         ([self] + screenLooks.values).flatMap { look in
