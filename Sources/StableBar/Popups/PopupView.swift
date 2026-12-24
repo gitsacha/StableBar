@@ -80,9 +80,9 @@ struct PopupView: View {
                             store.appMenu.openSubmenu(element, beside: row, style: style) { submenu in
                                 PopupView(popup: submenu, style: style, store: store, widget: widget).environment(\.screenKind, screenKind)
                             }
-                        }, pressMenuItem: { [store] entry in
+                        }, pressMenuItem: { [store] entry, x in
                             store.popup.close()
-                            store.appMenu.press(entry, modifiers: NSEvent.modifierFlags)
+                            store.appMenu.press(entry, under: x, modifiers: NSEvent.modifierFlags)
                         }, rightClickMenuBarItem: { entry in
                             store.popup.close()
                             store.appMenu.rightClick(entry, modifiers: NSEvent.modifierFlags)

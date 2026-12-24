@@ -11,7 +11,8 @@ struct MenuBarItemsRow: View {
     let openAnchor: ObjectIdentifier?
     let open: (AXUIElement?, NSView) -> Void
     let hover: (String, NSView, Bool) -> Void
-    let press: (AppMenuEntry) -> Void
+    /// Presses an item, with the middle of its icon on the screen.
+    let press: (AppMenuEntry, CGFloat?) -> Void
     /// Right-clicks an item in the macOS menu bar, on an Option-right-click: a plain one opens the commands that place it.
     let rightClick: (AppMenuEntry) -> Void
     let place: (MenuBarItem, MenuBarItemPlacement) -> Void
@@ -68,7 +69,7 @@ struct MenuBarItemsRow: View {
                 } hover: { inside in
                     guard !arrangement.isDragging else { return }
                     if inside, openAnchor != nil, openAnchor != ObjectIdentifier(tile.anchor) {
-                        if item.opensOnHover, !entry.hasSubmenu { press(entry) } else { open(entry.hasSubmenu ? entry.element : nil, tile.anchor) }
+                        if item.opensOnHover, !entry.hasSubmenu { press(entry, tile.anchor.globalMidX) } else { open(entry.hasSubmenu ? entry.element : nil, tile.anchor) }
                     }
                     hover(entry.title, tile.anchor, inside)
                 }
@@ -88,9 +89,9 @@ struct MenuBarItemsRow: View {
 
     private func click(_ tile: MenuBarRowArrangement.Tile) { Self.click(tile, open: open, press: press) }
 
-    private static func click(_ tile: MenuBarRowArrangement.Tile, open: (AXUIElement?, NSView) -> Void, press: (AppMenuEntry) -> Void) {
+    private static func click(_ tile: MenuBarRowArrangement.Tile, open: (AXUIElement?, NSView) -> Void, press: (AppMenuEntry, CGFloat?) -> Void) {
         let entry = tile.item.entry
-        if entry.hasSubmenu { open(entry.element, tile.anchor) } else { press(entry) }
+        if entry.hasSubmenu { open(entry.element, tile.anchor) } else { press(entry, tile.anchor.globalMidX) }
     }
 
     /// Gives the arrangement what its drags call. None of it may hold this view or the popup's: both hold the arrangement.

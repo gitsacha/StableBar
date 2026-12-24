@@ -18,6 +18,8 @@ final class MenuBarItemMirror {
         didSet { if row != oldValue { itemsChanged() } }
     }
     @ObservationIgnored var items: () -> [MenuBarItem] = { [] }
+    /// Whether the menu bar's items are away from their places, so a copy would show the wrong ones.
+    @ObservationIgnored var isPaused: () -> Bool = { false }
     @ObservationIgnored private let readAttribute: @Sendable (String, AXUIElement) -> CFTypeRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var refresh = MenuBarMirrorRefresh()
@@ -106,6 +108,7 @@ final class MenuBarItemMirror {
     }
 
     func due() {
+        guard !isPaused() else { return }
         perform(refresh.handle(.due(displayAwake: CGDisplayIsAsleep(CGMainDisplayID()) == 0)))
     }
 
