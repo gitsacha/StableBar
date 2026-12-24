@@ -478,7 +478,7 @@ final class AppMenu: NSObject {
         spacer.shift = shift
         for _ in 0..<15 {
             try? await sleep(.milliseconds(20))
-            if let (now, _) = await places(), !now.isEmpty, now.minX < start.minX - 1 { break }
+            if let (now, _) = await places(), !now.isEmpty, now.minX <= start.minX - shift + 2 { break }
         }
         // macOS can fold the item after all, when the menu bar was nearly full; its menu then opens where it was.
         if let (now, folded) = await places(), now.isEmpty || folded.contains(where: { $0.contains(CGPoint(x: now.midX, y: now.midY)) }) {

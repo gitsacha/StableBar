@@ -26,6 +26,8 @@ final class MenuBarSpacer {
             UserDefaults.standard.set(100, forKey: "NSStatusItem Preferred Position \(Self.name)")
             item = NSStatusBar.system.statusItem(withLength: length)
             item!.autosaveName = Self.name
+            // macOS gives an item no width until it has its button.
+            _ = item!.button
         }
     }
 
