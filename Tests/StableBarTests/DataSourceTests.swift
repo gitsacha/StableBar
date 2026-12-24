@@ -847,7 +847,8 @@ private func battery(_ state: String) -> ScriptOutput {
         return try loader.load(FileManager.default.temporaryDirectory.appending(path: "sound.json"), data: Data(json.utf8))
     }
     let details = try configuration(#"{"widgets":[{"id":"sound","type":"audio","position":"right","details":true}]}"#)
-    #expect(details.activeProviders == ["audio", "microphone", "nowPlaying"])
+    #expect(details.activeProviders == ["audio", "microphone", "nowPlaying", "bluetooth"])
+    #expect(details.panelOnlyProviders == ["bluetooth"], "Headphones are read only while the details are open")
     #expect(details.providers["microphone"] == ProviderConfiguration(type: "microphone"))
     let plain = try configuration(#"{"widgets":[{"id":"sound","type":"audio","position":"right"}]}"#)
     #expect(plain.activeProviders == ["audio"])
@@ -856,7 +857,7 @@ private func battery(_ state: String) -> ScriptOutput {
      "widgets":[{"id":"sound","type":"audio","position":"right","details":true}]}
     """#)
     #expect(own.providers["microphone"]?.type == "command")
-    #expect(own.activeProviders == ["audio", "nowPlaying"])
+    #expect(own.activeProviders == ["audio", "nowPlaying", "bluetooth"])
 }
 
 @Test @MainActor func subscribingToASourceEventRunsThatSource() async throws {
@@ -1475,4 +1476,37 @@ private final class ReaderProbe {
     #expect(made() == [1, 1, 2], "The audio listeners report the volume themselves")
     store.widgetScripts.refresh(widgets[0], event: ScriptEvent(sender: "action"))
     #expect(made() == [2, 1, 2], "Any other action restarts them")
+}
+
+@Test func aBluetoothOutputTellsItsAddressAndModel() {
+    #expect(AudioMonitor.bluetoothDetails(uid: "aa-bb-cc-dd-ee-ff:output", model: "2027 4c")
+        == ["transport": "bluetooth", "address": "AA:BB:CC:DD:EE:FF", "product": "8231"])
+    #expect(AudioMonitor.bluetoothDetails(uid: "Headset", model: "ce6 54c") == ["transport": "bluetooth"], "Another maker's product ID isn't Apple's")
+    #expect(SoundDetails.headphoneSymbol(for: ["name": "Sam", "product": "8231"]) == "airpodspro", "Whatever they're named")
+    #expect(SoundDetails.isLow("L 82% · R 15% · Case 90%") && !SoundDetails.isLow("L 82% · R 81% · Case 5%") && !SoundDetails.isLow(""))
+    #expect(SoundDetails.headphoneSymbol(for: ["name": "MacBook Pro Speakers", "transport": "builtIn"]) == nil)
+}
+
+@Test func theSoundDetailsOfferPairedHeadphonesThatCannotPlayYet() throws {
+    let json = Data(#"""
+    { "SPBluetoothDataType": [{ "controller_properties": { "controller_state": "attrib_on" }, "device_not_connected": [
+      { "Sam": { "device_address": "AA:BB:CC:DD:EE:FF", "device_minorType": "Headphones", "device_productID": "0x2027", "device_vendorID": "0x004C" } },
+      { "Keys": { "device_address": "11:22:33:44:55:66", "device_minorType": "Keyboard" } }] }] }
+    """#.utf8)
+    var output = try Bluetooth.output(json: json)
+    let found = Bluetooth.audioDevices(from: output, missingFrom: [["name": "Speakers"]])
+    #expect(found.map(\.name) == ["Sam"] && found.first?.icon == "airpodspro")
+    #expect(Bluetooth.audioDevices(from: output, missingFrom: [["address": "AA:BB:CC:DD:EE:FF"]]).isEmpty, "CoreAudio lists them already")
+    output.fields?["power"] = "off"
+    #expect(Bluetooth.audioDevices(from: output, missingFrom: []).isEmpty)
+}
+
+@Test func scrollingAddsUpWhileTheVolumeReadTrails() {
+    var scroll = VolumeScroll()
+    func near(_ value: Double?, _ expected: Double) -> Bool { value.map { abs($0 - expected) < 0.0001 } ?? false }
+    #expect(near(scroll.move(40, precise: true, from: 0.5, at: 10), 0.6))
+    #expect(near(scroll.move(40, precise: true, from: 0.5, at: 10.1), 0.7), "Goes on from where it got to")
+    #expect(near(scroll.move(-1, precise: false, from: 0.3, at: 12), 0.28), "After a pause it starts from the volume read")
+    #expect(near(scroll.move(-100, precise: false, from: 0.3, at: 12.1), 0))
+    #expect(scroll.move(-1, precise: false, from: 0, at: 12.2) == nil, "Nothing below silence")
 }

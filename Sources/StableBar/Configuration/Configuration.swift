@@ -801,9 +801,12 @@ extension Configuration {
 
     static let soundDetailsProviders = [DataSourceType.microphone.name, DataSourceType.nowPlaying.name]
 
-    /// The providers a widget's Quick toggles panel reads: the network for its Wi-Fi tile and the devices for its
-    /// Bluetooth one.
+    /// The providers only a widget's open panel reads: for the Sound details the Bluetooth devices, and for Quick toggles
+    /// the network for its Wi-Fi tile and the devices for its Bluetooth one.
     func providerNames(readByPanelOf widget: WidgetConfiguration) -> [String] {
+        if widget.details, widget.providerName.flatMap({ providers[$0]?.type }) == DataSourceType.audio.name {
+            return [DataSourceType.bluetooth.name].filter { providers[$0]?.type == $0 }
+        }
         guard case let .quickToggles(tiles) = widget.content else { return [] }
         return Self.quickTogglesProviders.filter { tiles.contains($0.tile) && providers[$0.name]?.type == $0.name }.map(\.name)
     }
@@ -1167,19 +1170,21 @@ struct Configuration: Decodable, Sendable {
             active.insert(type.name)
         }
         // The Sound details show the input device and what plays now too, which these providers read.
-        if widgets.contains(where: { $0.enabled && $0.details && $0.providerName.flatMap { providers[$0]?.type } == DataSourceType.audio.name }) {
+        let showsSoundDetails = widgets.contains(where: { $0.enabled && $0.details && $0.providerName.flatMap { providers[$0]?.type } == DataSourceType.audio.name })
+        if showsSoundDetails {
             for name in Self.soundDetailsProviders where (providers[name]?.type ?? name) == name {
                 providers[name] = providers[name] ?? ProviderConfiguration(type: name)
                 active.insert(name)
             }
         }
-        // The Quick toggles' Wi-Fi and Bluetooth show the network and the devices these providers read.
+        // The Quick toggles' Wi-Fi and Bluetooth show the network and the devices these providers read, and the Sound
+        // details show the headphones among them.
         var panelOnly = Set<String>()
         for (tile, name) in Self.quickTogglesProviders
-        where (providers[name]?.type ?? name) == name && widgets.contains(where: { widget in
+        where (providers[name]?.type ?? name) == name && ((tile == .bluetooth && showsSoundDetails) || widgets.contains(where: { widget in
             guard widget.enabled, case let .quickToggles(tiles) = widget.content else { return false }
             return tiles.contains(tile)
-        }) {
+        })) {
             if !active.contains(name) { panelOnly.insert(name) }
             providers[name] = providers[name] ?? ProviderConfiguration(type: name)
             active.insert(name)

@@ -514,8 +514,9 @@ final class QuickToggles {
     }
 
     /// Connects or disconnects `device` via IOBluetooth. Returns `false` if Bluetooth access is denied or restricted.
+    /// `connected` runs once the device is connected, as part of the change: the device stays pending until it's done.
     @discardableResult
-    func toggleBluetoothDevice(_ device: BluetoothDevice, onRefresh: @escaping @MainActor () -> Void) -> Bool {
+    func toggleBluetoothDevice(_ device: BluetoothDevice, connected: (@Sendable () async throws -> Void)? = nil, onRefresh: @escaping @MainActor () -> Void) -> Bool {
         let access = CBManager.authorization
         if access != bluetoothAccess { bluetoothAccess = access }
         guard ![.denied, .restricted].contains(access) else { return false }
@@ -545,6 +546,7 @@ final class QuickToggles {
                     }) {
                         throw CommandFailure(message: BluetoothConnection.failureMessage(connect ? .connect : .disconnect, name: name))
                     }
+                    if connect { try await connected?() }
                     guard let self else { return }
                     let updatedAccess = CBManager.authorization
                     if updatedAccess != self.bluetoothAccess { self.bluetoothAccess = updatedAccess }

@@ -11,6 +11,8 @@ struct WidgetActions: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey, CaseIterable { case rightClick, middleClick, scrollUp, scrollDown, mouseEntered, mouseExited }
 
+    init() {}
+
     init(from decoder: Decoder) throws {
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -105,16 +107,22 @@ struct WidgetActionContext: Sendable {
 struct WidgetActionCapture: NSViewRepresentable {
     let actions: WidgetActions
     let display: Int
+    /// The volume that scrolling over the widget changes and what sets it, on a Sound widget without scroll actions.
+    var volume: Double?
+    var setVolume: (@MainActor (Double) async -> Void)?
     let perform: (String, WidgetActionContext) -> Void
 
     func makeNSView(context: Context) -> WidgetActionView {
-        WidgetActionView(actions: actions, display: display, perform: perform)
+        let view = WidgetActionView(actions: actions, display: display, perform: perform)
+        (view.volume, view.setVolume) = (volume, setVolume)
+        return view
     }
 
     func updateNSView(_ nsView: WidgetActionView, context: Context) {
         nsView.actions = actions
         nsView.display = display
         nsView.perform = perform
+        (nsView.volume, nsView.setVolume) = (volume, setVolume)
     }
 }
 
@@ -122,6 +130,11 @@ final class WidgetActionView: NSView {
     var actions: WidgetActions
     var display: Int
     var perform: (String, WidgetActionContext) -> Void
+    var volume: Double?
+    var setVolume: (@MainActor (Double) async -> Void)?
+    private var volumeScroll = VolumeScroll()
+    private var nextVolume: Double?
+    private var sending: Task<Void, Never>?
 
     init(actions: WidgetActions, display: Int, perform: @escaping (String, WidgetActionContext) -> Void) {
         self.actions = actions
@@ -134,7 +147,7 @@ final class WidgetActionView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard super.hitTest(point) != nil, let event = NSApp.currentEvent else { return nil }
-        return command(for: event) == nil ? nil : self
+        return command(for: event) == nil && !scrollsVolume(event) ? nil : self
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -159,9 +172,31 @@ final class WidgetActionView: NSView {
         if let command = command(for: event) {
             perform(command, WidgetActionContext(sender: "mouse.scrolled", modifiers: event.modifierFlags,
                                                 scrollDelta: event.scrollingDeltaY, display: display))
+        } else if scrollsVolume(event), let volume {
+            // What a fling still sends after the fingers lift would run past where they stopped.
+            guard event.momentumPhase.isEmpty else { return }
+            let up = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+            if let next = volumeScroll.move(up, precise: event.hasPreciseScrollingDeltas, from: volume, at: event.timestamp) { send(next) }
         } else {
             super.scrollWheel(with: event)
         }
+    }
+
+    /// Sets one volume at a time, and only the newest of those that arrived meanwhile, so the sound never trails a fast scroll.
+    private func send(_ volume: Double) {
+        nextVolume = volume
+        guard sending == nil else { return }
+        sending = Task { [weak self] in
+            while let next = self?.nextVolume {
+                self?.nextVolume = nil
+                await self?.setVolume?(next)
+            }
+            self?.sending = nil
+        }
+    }
+
+    private func scrollsVolume(_ event: NSEvent) -> Bool {
+        event.type == .scrollWheel && volume != nil && actions.scrollUp == nil && actions.scrollDown == nil
     }
 
     private func command(for event: NSEvent) -> String? {
@@ -172,5 +207,22 @@ final class WidgetActionView: NSView {
         case .scrollWheel where event.scrollingDeltaY < 0: actions.scrollDown
         default: nil
         }
+    }
+}
+
+/// Adds up scrolling into a volume. The volume read back trails the scrolling, so a scroll goes on from where it got to
+/// and starts from the read volume again after a pause.
+struct VolumeScroll {
+    private var volume = 0.0
+    private var last = -Double.infinity
+
+    /// The new volume after scrolling `delta` up, in points when `precise` and else in wheel steps; nil when it stays.
+    mutating func move(_ delta: Double, precise: Bool, from read: Double, at time: TimeInterval) -> Double? {
+        if time - last > 0.6 { volume = read }
+        last = time
+        let next = min(max(volume + delta * (precise ? 0.0025 : 0.02), 0), 1)
+        guard next != volume else { return nil }
+        volume = next
+        return next
     }
 }
