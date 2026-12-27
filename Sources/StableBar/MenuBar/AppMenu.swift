@@ -346,7 +346,7 @@ final class AppMenu: NSObject {
                                                    icon: menuBarIcon(identifier: identifier, app: app), menuBarDisplay: display),
                                bundleID: app.bundleIdentifier, appName: app.localizedName ?? "", identifier: identifier,
                                width: item.frame.width)
-            looks[found.key] = RecentMenuBarItems.Look(title: title, width: Int(item.frame.width.rounded()))
+            looks[found.key] = RecentMenuBarItems.Look(title: title, width: Int(item.frame.width.rounded()), launched: app.launchDate)
             return found
         }
         guard mirror.acceptsSnapshot(read, isRunning: { apps[$0] != nil }) else { return true }

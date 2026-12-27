@@ -7,12 +7,16 @@ struct RecentMenuBarItems {
     struct Look: Equatable {
         let title: String
         let width: Int
+        /// When the item's app started, if macOS knows.
+        var launched: Date?
     }
 
     /// How long an item stays after its last click or change.
     static let stay: TimeInterval = 600
     /// An item missing this long counts as new when it's back; a shorter gap is a reading that timed out.
     static let absence: TimeInterval = 20
+    /// How long an app that just started may add and draw its item without making it recent.
+    static let settling: TimeInterval = 60
     /// More items than this changing at once is the menu bar laid out again, as after a display change.
     static let mostChanges = 3
 
@@ -45,7 +49,11 @@ struct RecentMenuBarItems {
 
     mutating func changed(_ keys: [String], at now: Date) {
         guard keys.count <= Self.mostChanges else { return }
-        for key in keys { used[key] = now }
+        for key in keys where !isSettling(key, at: now) { used[key] = now }
+    }
+
+    private func isSettling(_ key: String, at now: Date) -> Bool {
+        looks[key]?.look.launched.map { now.timeIntervalSince($0) < Self.settling } ?? false
     }
 
     /// The keys still recent at `now`, the latest first.
