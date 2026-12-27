@@ -355,7 +355,7 @@ final class AppMenu: NSObject {
         return Self.menuBarItemsPopup(items, columns: columns, mirror: display == .live ? mirror : nil)
     }
 
-    /// With a `mirror`, the row shows its copies, each as wide as in the menu bar.
+    /// With a `mirror`, the row shows its copies, in cells that fit them.
     static func menuBarItemsPopup(_ items: [MenuBarItem], columns: Int? = nil, mirror: MenuBarItemMirror? = nil) -> PopupConfiguration {
         let row = MenuBarRowArrangement(items, columns: columns, live: mirror != nil)
         return PopupConfiguration(style: WidgetStyle(paddingHorizontal: MenuBarItemsRow.padding, paddingVertical: MenuBarItemsRow.padding,
