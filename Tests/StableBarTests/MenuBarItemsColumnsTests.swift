@@ -127,7 +127,7 @@ func menuBarItemsColumnsRejectsInvalidValues(value: String) {
     #expect(editor.error == nil)
 }
 
-@Test func menuBarItemsShareACellWidthUnlessTheyHoldText() {
+@Test @MainActor func menuBarItemsShareACellWidthUnlessTheyHoldText() {
     #expect(MenuBarItemsRow.cellWidths([30, 40, 38, 69]) == [40, 40, 40, 69])
     #expect(MenuBarItemsRow.cellWidths([69]) == [69] && MenuBarItemsRow.cellWidths([]).isEmpty)
 }
