@@ -146,6 +146,8 @@ final class WidgetPopup {
     private(set) var pinned = false
     /// Set while the open popup changes the configuration itself, as `stayingOpen` says.
     private(set) var staysOpen = false
+    /// When the last click that closes a popup happened, before the view under it gets the click.
+    private var closingClick: TimeInterval?
     private var closesAfterClick = false
     /// What the open tooltip shows while the trackpad scrubs its widget, and what closes it once that stops.
     private var scrub: TrackpadScrub?
@@ -214,6 +216,9 @@ final class WidgetPopup {
         guard store.barEditing.allowsWidgetActions, !toggleIfOpen(widget.id, anchor: anchor) else { return }
         open(popup, widget: widget, defaults: defaults, store: store, anchor: anchor, onHover: false, userInitiated: true)
     }
+
+    /// Whether the click `event` closes a popup already, so it shouldn't open another.
+    func closed(by event: NSEvent) -> Bool { closingClick == event.timestamp }
 
     /// Handles a click on the widget whose popup is open under `anchor`: one opened on hover stays open, one opened by a
     /// click closes. False when that popup isn't open.
@@ -1029,6 +1034,7 @@ final class WidgetPopup {
             let location = (event.window as? BarPanel)?.tilePoint(for: event.locationInWindow) ?? event.locationInWindow
             let onAnchor = event.window === anchor.window && anchor.bounds.contains(anchor.convert(location, from: nil))
             if !onAnchor {
+                closingClick = event.timestamp
                 if morphPopups && event.type == .leftMouseDown && event.window === anchor.window {
                     closesAfterClick = true
                 } else {

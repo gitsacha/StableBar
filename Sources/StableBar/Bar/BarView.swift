@@ -75,6 +75,11 @@ struct BarView: View {
                 let units = BarUnit.make(widgets: widgets + [store.update?.widget, store.packageLibrary.updateWidget].compactMap { $0 }, groups: config.groups)
                 PlacedUnits(store: store, display: display, nativeDecorations: nativeDecorations, preview: preview, config: config,
                             units: units, scale: scale, notch: notch, editWidths: editWidths, focusedWidget: $focusedWidget)
+                .background {
+                    if !preview, let items = widgets.first(where: { if case .menuBarItems = $0.content { $0.enabled } else { false } }) {
+                        EmptyBarClick(widget: items, defaults: config.popupDefaults.popupStyle(over: config.defaults), screen: ScreenKind(display), store: store)
+                    }
+                }
                 .modifier(BarSurface(store: store, settings: config.bar, kind: ScreenKind(display), drawsFlow: drawsFlow))
                 .overlay(alignment: .topTrailing) {
                     if let error = store.configurationError {
