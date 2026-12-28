@@ -362,9 +362,11 @@ private struct ProcessedMenuBarItemImage: @unchecked Sendable {
         }
         guard right >= left else { return nil }
         let isTemplate = colored * 50 <= solid
-        // Items keep some room at their sides; only the background of a pressed one goes from edge to edge.
-        let middle = height / 2 * width * 4
-        isPressed = isTemplate && bytes[middle + 3] > 64 && bytes[middle + (width - 1) * 4 + 3] > 64
+        // Items keep some room at their sides, or touch them at a point; only the background of a pressed one goes from
+        // edge to edge at most of its height.
+        let solidRows = { (x: Int) in (0..<height).count { bytes[($0 * width + x) * 4 + 3] > 64 } }
+        let drawnRows = (0..<height).count { y in (0..<width).contains { bytes[(y * width + $0) * 4 + 3] > 64 } }
+        isPressed = isTemplate && min(solidRows(0), solidRows(width - 1)) * 2 > drawnRows
         if isTemplate {
             // Dimmer parts of a white item are gray rather than transparent, so brightness becomes opacity; a black item's, the reverse.
             let isLight = light > opacity / 2

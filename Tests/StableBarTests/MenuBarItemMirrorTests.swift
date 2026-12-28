@@ -122,6 +122,8 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     let clear: [UInt8] = [0, 0, 0, 0], white: [UInt8] = [255, 255, 255, 255], blue: [UInt8] = [0, 0, 255, 255]
     #expect(try copy { x, y in y == 0 || y == 5 ? clear : x == 4 ? [0, 0, 0, 255] : white }.isPressed)
     #expect(try !copy { x, _ in x == 0 || x == 7 ? clear : white }.isPressed)
+    // A round item as wide as its frame touches the sides only at its middle.
+    #expect(try !copy { x, y in (x == 0 || x == 7) && y != 3 ? clear : white }.isPressed)
     // An item with a colored background of its own, such as a recording's timer.
     #expect(try !copy { _, y in y == 0 || y == 5 ? clear : blue }.isPressed)
 }
