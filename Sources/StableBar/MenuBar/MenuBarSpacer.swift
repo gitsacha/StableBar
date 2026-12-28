@@ -31,6 +31,15 @@ final class MenuBarSpacer {
         }
     }
 
+    /// Whether an item's menu opens closer to `x` from where macOS folds it, left of the overflow button's right `edge`,
+    /// than from `place`, where it is unfolded, or from about where it would unfold when it's folded, with no `place`.
+    /// An unfolded item can still move left, so only one left of `x` is off.
+    static func isCloserFolded(_ place: CGRect?, to x: CGFloat, edge: CGFloat) -> Bool {
+        let folded = abs(edge - 20 - x)
+        guard let place else { return folded < 200 || x > edge }
+        return x - place.midX > folded + least
+    }
+
     /// How far left to move the item at `frame` so its middle is at `x`, without folding it into one of the `folded` areas.
     /// 0 when it can't get closer: it's already as far left, or macOS folds it.
     static func shift(of frame: CGRect, to x: CGFloat, folded: [CGRect]) -> CGFloat {

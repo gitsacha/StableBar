@@ -455,8 +455,12 @@ final class AppMenu: NSObject {
                     try? await sleep(.milliseconds(20))
                 }
             }.value
-            if let x { await align(item, under: x) }
-            await clickInMenuBar(item, on: display, button: button, modifiers: modifiers)
+            var opened = false
+            if let x, !rightClick, modifiers.isDisjoint(with: [.shift, .control, .option, .command]) { opened = await pressFolded(item, under: x) }
+            if !opened {
+                if let x { await align(item, under: x) }
+                await clickInMenuBar(item, on: display, button: button, modifiers: modifiers)
+            }
             menuBar.setShown(false, display)
             await Task.detached {
                 var hiddenChecks = 0
@@ -473,6 +477,49 @@ final class AppMenu: NSObject {
             revealedPresses -= 1
             if press == menuBarPresses, !hidesMenuBar { menuBar.setHidden(false) }
         }
+    }
+
+    /// Opens the menu of an item that's left of the notch, or folded, from where macOS folds it: beside the notch's right
+    /// edge, much closer to an icon on the bar's right, and no item can move right. A click there would reach the button
+    /// over the folded items, so the item gets a press through Accessibility. False when that opens nothing, as for a
+    /// SwiftUI menu bar extra that opens a window, or when the item is better off where it is.
+    private func pressFolded(_ item: AXUIElement, under x: CGFloat) async -> Bool {
+        guard hidesMenuBar,
+              let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier,
+              let found = menuBarItems.first(where: { CFEqual($0.entry.element, item) }), found.bundleID != "com.apple.controlcenter"
+        else { return false }
+        let readAttribute = readAttribute, sleep = sleep, mouse = mouse
+        let read = { (unfolded: Bool) in
+            try? await BlockingWork.run { () -> (CGRect, MenuBarOverflow?) in
+                let place = frame(of: item, readAttribute)
+                return (place, menuBarOverflows(agent: agent, unfolded: unfolded, readAttribute)
+                    .first { $0.area.contains(CGPoint(x: place.midX, y: place.midY)) })
+            }
+        }
+        if let folded = await read(false)?.1 {
+            guard MenuBarSpacer.isCloserFolded(nil, to: x, edge: folded.area.maxX) else { return false }
+        } else {
+            guard let (place, overflow) = await read(true), let unfolded = overflow,
+                  MenuBarSpacer.isCloserFolded(place, to: x, edge: unfolded.area.maxX) else { return false }
+            await mouse.press(unfolded.button)
+            var isFolded = false
+            for _ in 0..<25 where !isFolded {
+                try? await sleep(.milliseconds(20))
+                isFolded = await read(false)?.1 != nil
+            }
+            guard isFolded else { return false }
+            // The app hears of its item's new place a little after Accessibility reports it.
+            try? await sleep(.milliseconds(300))
+        }
+        var pid: pid_t = 0
+        AXUIElementGetPid(item, &pid)
+        // Not awaited: some apps answer only once their menu closes.
+        Task.detached { await mouse.press(item) }
+        for _ in 0..<30 {
+            try? await sleep(.milliseconds(20))
+            if showsPanel(pid) { return true }
+        }
+        return false
     }
 
     /// Moves an app's item under the icon clicked on the bar, while the menu bar is invisible. macOS's own items open their

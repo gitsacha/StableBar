@@ -9,6 +9,18 @@ import Testing
         #expect(MenuBarSpacer.shift(of: CGRect(x: 1254, y: 4, width: 24, height: 24), to: 1066, folded: [folded]) == 200)
     }
 
+    @Test func anItemLeftOfTheNotchOpensFoldedWhenItsIconIsCloserToThat() {
+        let place = CGRect(x: 511, y: 4, width: 32, height: 24)
+        #expect(MenuBarSpacer.isCloserFolded(place, to: 984, edge: 952))
+        // The icon is left of the notch too, beside the item or left of it.
+        #expect(!MenuBarSpacer.isCloserFolded(place, to: 560, edge: 952))
+        #expect(!MenuBarSpacer.isCloserFolded(place, to: 300, edge: 952))
+        // Right of the notch already.
+        #expect(!MenuBarSpacer.isCloserFolded(CGRect(x: 889, y: 4, width: 38, height: 24), to: 940, edge: 952))
+        #expect(MenuBarSpacer.isCloserFolded(nil, to: 1200, edge: 952))
+        #expect(!MenuBarSpacer.isCloserFolded(nil, to: 300, edge: 952))
+    }
+
     @Test func anItemStopsBeforeMacOSFoldsIt() {
         #expect(MenuBarSpacer.shift(of: CGRect(x: 1114, y: 4, width: 24, height: 24), to: 980, folded: [folded]) == 86)
     }

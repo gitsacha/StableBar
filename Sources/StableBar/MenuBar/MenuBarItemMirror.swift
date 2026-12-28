@@ -346,19 +346,21 @@ private func currentWindowFrames(_ windows: [CGWindowID]) -> [CGWindowID: CGRect
 }
 
 /// The « of a menu bar whose items don't all fit, and the part of the bar where MenuBarAgent folds those: from the
-/// bar's left edge to the right edge of the button, which it puts over them. Pressing the button unfolds them.
+/// bar's left edge to the right edge of the button, which it puts over them. Pressing the button unfolds them, left of
+/// the notch, and turns it into a » that folds them again.
 struct MenuBarOverflow: @unchecked Sendable {
     let button: AXUIElement
     let area: CGRect
 }
 
-func menuBarOverflows(agent: pid_t, _ readAttribute: (String, AXUIElement) -> CFTypeRef?) -> [MenuBarOverflow] {
+func menuBarOverflows(agent: pid_t, unfolded: Bool = false, _ readAttribute: (String, AXUIElement) -> CFTypeRef?) -> [MenuBarOverflow] {
+    let identifier = unfolded ? "menu-bar-overflow-indicator-expanded" : "menu-bar-overflow-indicator"
     let app = AXUIElementCreateApplication(agent)
     AXUIElementSetMessagingTimeout(app, 0.1)
     return (readAttribute(kAXWindowsAttribute, app) as? [AXUIElement] ?? []).flatMap { window in
         let bar = frame(of: window, readAttribute)
         return (readAttribute(kAXChildrenAttribute, window) as? [AXUIElement] ?? [])
-            .filter { readAttribute(kAXIdentifierAttribute, $0) as? String == "menu-bar-overflow-indicator" }
+            .filter { readAttribute(kAXIdentifierAttribute, $0) as? String == identifier }
             .map { ($0, frame(of: $0, readAttribute)) }
             .filter { !$1.isEmpty }
             .map { MenuBarOverflow(button: $0, area: CGRect(x: bar.minX, y: $1.minY, width: $1.maxX - bar.minX, height: $1.height)) }
