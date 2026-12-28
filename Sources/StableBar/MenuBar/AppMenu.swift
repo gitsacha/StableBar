@@ -86,6 +86,7 @@ final class AppMenu: NSObject {
         mirror = MenuBarItemMirror(readAttribute: readAttribute)
         super.init()
         mirror.isPaused = { [weak self] in self.map { $0.revealedPresses > 0 } ?? true }
+        mirror.mayUnfold = { [weak self] in self?.hidesMenuBar == true }
         mirror.items = { [weak self] in self?.menuBarItems ?? [] }
         mirror.requestRead = { [weak self] in self?.refreshLiveItems() }
         mirror.changed = { [weak self] in self?.activity.changed($0) }

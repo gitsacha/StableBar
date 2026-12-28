@@ -26,6 +26,9 @@ final class MenuBarItemMirror {
     @ObservationIgnored var items: () -> [MenuBarItem] = { [] }
     /// Whether the menu bar's items are away from their places, so a copy would show the wrong ones.
     @ObservationIgnored var isPaused: () -> Bool = { false }
+    /// Whether the menu bar is invisible, so its folded items can unfold for a copy without anyone seeing them move.
+    @ObservationIgnored var mayUnfold: () -> Bool = { false }
+    @ObservationIgnored private var lastUnfold = Date.distantPast
     @ObservationIgnored private let readAttribute: @Sendable (String, AXUIElement) -> CFTypeRef?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var refresh = MenuBarMirrorRefresh()
@@ -143,7 +146,7 @@ final class MenuBarItemMirror {
         let readAttribute = readAttribute
         let read = {
             try? await BlockingWork.run {
-                (StableBar.places(of: targets, readAttribute).filter { !$0.value.isEmpty }, menuBarOverflows(agent: agent, readAttribute).map(\.area))
+                (StableBar.places(of: targets, readAttribute).filter { !$0.value.isEmpty }, menuBarOverflows(agent: agent, readAttribute))
             }
         }
         guard var (frames, folded) = await read() else { return [:] }
@@ -152,9 +155,18 @@ final class MenuBarItemMirror {
             guard !isPaused(), let settled = await read() else { return [:] }
             (frames, folded) = settled
         }
+        // Unfolded items stay so until macOS folds them again. Where it can't unfold them, there's no use in asking often.
+        if mayUnfold(), Date().timeIntervalSince(lastUnfold) > 10,
+           let overflow = folded.first(where: { !collapsedMenuBarItems(frames, in: [$0.area]).isEmpty }) {
+            lastUnfold = Date()
+            _ = try? await BlockingWork.run { AXUIElementPerformAction(overflow.button, kAXPressAction as CFString) }
+            try? await Task.sleep(for: Self.slide)
+            guard !isPaused(), let unfolded = await read() else { return [:] }
+            (frames, folded) = unfolded
+        }
         places = frames
         // macOS doesn't draw the items it folds behind the overflow button; they keep their last copies.
-        let collapsed = collapsedMenuBarItems(frames, in: folded)
+        let collapsed = collapsedMenuBarItems(frames, in: folded.map(\.area))
         let drawn = frames.filter { !collapsed.contains($0.key) }
         guard !drawn.isEmpty else { return [:] }
         let points = drawn.values.map { CGPoint(x: $0.midX, y: $0.midY) }
@@ -335,7 +347,7 @@ private func currentWindowFrames(_ windows: [CGWindowID]) -> [CGWindowID: CGRect
 
 /// The « of a menu bar whose items don't all fit, and the part of the bar where MenuBarAgent folds those: from the
 /// bar's left edge to the right edge of the button, which it puts over them. Pressing the button unfolds them.
-struct MenuBarOverflow {
+struct MenuBarOverflow: @unchecked Sendable {
     let button: AXUIElement
     let area: CGRect
 }
@@ -407,7 +419,7 @@ struct MenuBarItemImage: Equatable {
         stride(from: 3, to: pixels.count, by: 4).reduce(0) { $0 + Double(pixels[$1]) } / 255 / Double(scale * scale)
     }
 
-    private func hasWidth(of copy: MenuBarItemImage) -> Bool { abs(copy.image.size.width - image.size.width) <= 2 }
+    private func hasWidth(of copy: MenuBarItemImage) -> Bool { abs(copy.image.size.width - image.size.width) < 3 }
 
     /// Whether this can be `copy` in another resolution.
     func looksLike(_ copy: MenuBarItemImage) -> Bool {
