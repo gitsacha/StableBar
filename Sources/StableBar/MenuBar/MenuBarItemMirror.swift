@@ -34,6 +34,13 @@ final class MenuBarItemMirror {
     @ObservationIgnored var requestRead: () -> Void = {}
     @ObservationIgnored private var retryPending = false
     @ObservationIgnored private var gap = MenuBarSnapshotGap()
+    /// The latest copies as the active display draws them. `images` has the sharper ones for those of a lower resolution.
+    @ObservationIgnored private var sources: [String: MenuBarItemImage] = [:]
+    /// The copies from sharper displays, for the looks each item had lately.
+    @ObservationIgnored private var sharp: [String: SharpMenuBarItemCopies] = [:]
+    /// When a sharper copy was last looked for, so an item without one, or one that keeps changing, isn't looked up on
+    /// every copy.
+    @ObservationIgnored private var sharpened: [String: Date] = [:]
     /// Where the items were at the last copy, to notice the ones that moved since.
     @ObservationIgnored private var places: [String: CGRect] = [:]
     /// How wide each item was when its latest copy was made.
@@ -95,6 +102,7 @@ final class MenuBarItemMirror {
                     let targets = items().filter { copiesAll || requested($0) }
                         .map { Target(key: $0.key, element: $0.entry.element) }
                     let images = gap.waiting ? [:] : await copies(of: targets)
+                    if !gap.waiting { await sharpen(targets, sources: sources.merging(images) { $1 }) }
                     perform(refresh.handle(.copied), copied: Dictionary(targets.map { ($0.key, images[$0.key]) }) { first, _ in first })
                 }
             case .retry:
@@ -105,12 +113,14 @@ final class MenuBarItemMirror {
                 let allowed = CGPreflightScreenCaptureAccess()
                 for key in fresh.keys { copiedWidths[key] = places[key]?.width }
                 let outdated = outdatedMenuBarItemCopies(copiedWidths, now: places.mapValues(\.width))
-                let next = allowed ? images.filter { !outdated.contains($0.key) }.merging(fresh) { $1 } : [:]
-                if next != images {
-                    let differing = next.filter { key, image in images[key].map { $0 != image } ?? false }.map(\.key)
-                    images = next
-                    if !differing.isEmpty { changed(differing) }
-                }
+                let next = allowed ? sources.filter { !outdated.contains($0.key) }.merging(fresh) { $1 } : [:]
+                // Displays of different resolutions draw the same item differently, which isn't a change.
+                let differing = next.filter { key, copy in sources[key].map { $0 != copy && $0.scale == copy.scale } ?? false }.map(\.key)
+                sources = next
+                sharp = allowed ? sharp.filter { !outdated.contains($0.key) } : [:]
+                let shown = next.merging(sharp.compactMap { key, copies in copies.image(for: next[key]).map { (key, $0) } }) { $1 }
+                if shown != images { images = shown }
+                if !differing.isEmpty { changed(differing) }
                 // One extra AX read per miss. A permanently folded item must not
                 // start an additional polling loop.
                 if !gap.waiting {
@@ -181,6 +191,41 @@ final class MenuBarItemMirror {
         return result.filter { now[$0.key] == drawn[$0.key] }
     }
 
+    /// Finds sharper copies of the items whose latest one, in `sources`, comes from a display with a lower resolution than
+    /// another's, or that have none, as those macOS folds. Every display's menu bar holds the items, but only the active
+    /// one's in full brightness, so a sharper copy takes its brightness from the one it stands for.
+    private func sharpen(_ targets: [Target], sources: [String: MenuBarItemImage]) async {
+        // The active display was a sharper one until now, so its copies show what these do.
+        for (key, source) in sources {
+            if let last = self.sources[key], last.scale > source.scale, last.looksLike(source) { sharp[key, default: .init()].add(last, for: source) }
+        }
+        let now = Date(), best = NSScreen.screens.map(\.backingScaleFactor).max() ?? 1
+        let wanted = targets.filter { target in
+            let source = sources[target.key]
+            if let source, !source.isTemplate || source.scale >= best { return false }
+            if sharp[target.key]?.image(for: source) != nil { return false }
+            if let last = sharpened[target.key], now.timeIntervalSince(last) < 10 { return false }
+            return places[target.key] != nil
+        }
+        guard !wanted.isEmpty, !isPaused(), CGPreflightScreenCaptureAccess(),
+              let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
+        else { return }
+        for target in wanted { sharpened[target.key] = now }
+        let sharpest = windows.values.filter { CGFloat(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale) >= best }
+        let readAttribute = readAttribute, heights = places.mapValues(\.height)
+        guard !sharpest.isEmpty, let bars = try? await BlockingWork.run({
+            menuBarItemPlaces(of: wanted, heights: heights, agent: agent, readAttribute)
+        }) else { return }
+        let found = sharpest.compactMap { window in bars.first { $0.bar == window.frame && !$0.items.isEmpty }.map { (window, $0.items) } }
+        for (window, items) in found.sorted(by: { $0.1.count > $1.1.count }) {
+            guard let copies = await capture(items, in: window), !copies.isEmpty else { continue }
+            for (key, copy) in copies {
+                if let image = copy.brightened(like: sources[key]) { sharp[key, default: .init()].add(image, for: sources[key]) }
+            }
+            return
+        }
+    }
+
     private func listWindows() async -> [MenuBarWindowListing.Window] {
         let level = Int(CGWindowLevelForKey(.mainMenuWindow))
         let found = (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false))?.windows.filter {
@@ -217,6 +262,52 @@ private func places(of targets: [Target], _ readAttribute: (String, AXUIElement)
     targets.reduce(into: [:]) {
         AXUIElementSetMessagingTimeout($1.element, 0.1)
         $0[$1.key] = frame(of: $1.element, readAttribute)
+    }
+}
+
+/// An item's copies from sharper displays, each for the copy it stands in for, or for none.
+struct SharpMenuBarItemCopies {
+    /// Enough for an item that goes back and forth, such as between idle and recording.
+    private static let limit = 4
+    private var copies: [(source: MenuBarItemImage?, image: MenuBarItemImage)] = []
+
+    func image(for source: MenuBarItemImage?) -> MenuBarItemImage? { copies.last { $0.source == source }?.image }
+
+    mutating func add(_ image: MenuBarItemImage, for source: MenuBarItemImage?) {
+        copies = (copies.filter { $0.source != source } + [(source, image)]).suffix(Self.limit)
+    }
+}
+
+/// Where each display's menu bar draws `targets`, leaving out the items it folds. Bars other than the active display's
+/// hold an item's app instead of the item, so an app with several items is left out: nothing tells those apart.
+private func menuBarItemPlaces(of targets: [Target], heights: [String: CGFloat], agent: pid_t,
+                               _ readAttribute: (String, AXUIElement) -> CFTypeRef?) -> [(bar: CGRect, items: [String: CGRect])] {
+    func name(_ element: AXUIElement) -> String {
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid == agent ? "\(pid) \(readAttribute(kAXIdentifierAttribute, element) as? String ?? "")" : "\(pid)"
+    }
+    let names = targets.map { ($0.key, name($0.element)) }
+    let folded = menuBarOverflows(agent: agent, readAttribute).map(\.area)
+    let app = AXUIElementCreateApplication(agent)
+    AXUIElementSetMessagingTimeout(app, 0.1)
+    return (readAttribute(kAXWindowsAttribute, app) as? [AXUIElement] ?? []).map { window in
+        var slots: [String: [CGRect]] = [:]
+        for slot in readAttribute(kAXChildrenAttribute, window) as? [AXUIElement] ?? [] {
+            guard var element = (readAttribute(kAXChildrenAttribute, slot) as? [AXUIElement])?.first else { continue }
+            if readAttribute(kAXRoleAttribute, element) as? String == kAXGroupRole,
+               let hosted = (readAttribute(kAXChildrenAttribute, element) as? [AXUIElement])?.first { element = hosted }
+            slots[name(element), default: []].append(frame(of: slot, readAttribute))
+        }
+        var items: [String: CGRect] = [:]
+        for (key, name) in names {
+            guard let places = slots[name], places.count == 1, let height = heights[key] else { continue }
+            // As tall as the item itself, in the middle of its slot, which is as tall as the menu bar.
+            items[key] = places[0].insetBy(dx: 0, dy: (places[0].height - height) / 2)
+        }
+        let collapsed = collapsedMenuBarItems(items, in: folded)
+        return (frame(of: window, readAttribute), items.filter { !collapsed.contains($0.key) })
     }
 }
 
@@ -279,6 +370,8 @@ struct MenuBarItemImage: Equatable {
     private let pixels: Data
     /// Whether the copy holds the background macOS draws behind an item whose menu is open.
     let isPressed: Bool
+    /// The pixels in a point of the display it was copied from.
+    let scale: CGFloat
 
     /// Whether the item is drawn in one color, as most are: the bar then draws it in its own color.
     var isTemplate: Bool { image.isTemplate }
@@ -298,6 +391,50 @@ struct MenuBarItemImage: Equatable {
         image.isTemplate = processed.isTemplate
         pixels = processed.pixels
         isPressed = processed.isPressed
+        scale = CGFloat(processed.cgImage.height) / processed.size.height
+    }
+
+    private init(_ copy: MenuBarItemImage, cgImage: CGImage, pixels: Data) {
+        image = NSImage(cgImage: cgImage, size: copy.image.size)
+        image.isTemplate = copy.isTemplate
+        self.pixels = pixels
+        isPressed = copy.isPressed
+        scale = copy.scale
+    }
+
+    /// The opacity of all its pixels together, in square points.
+    private var ink: Double {
+        stride(from: 3, to: pixels.count, by: 4).reduce(0) { $0 + Double(pixels[$1]) } / 255 / Double(scale * scale)
+    }
+
+    private func hasWidth(of copy: MenuBarItemImage) -> Bool { abs(copy.image.size.width - image.size.width) <= 2 }
+
+    /// Whether this can be `copy` in another resolution.
+    func looksLike(_ copy: MenuBarItemImage) -> Bool {
+        isTemplate == copy.isTemplate && hasWidth(of: copy) && (0.75...1.33).contains(ink / copy.ink)
+    }
+
+    /// The most opaque macOS draws an item that isn't dimmed.
+    private static let fullOpacity = 230.0
+
+    /// This copy from an inactive display, whose items macOS dims, as bright as `copy` of the same item, or in full
+    /// brightness without one. Nil when it shows something else, or an item in color, whose dimming can't be undone.
+    func brightened(like copy: MenuBarItemImage?) -> MenuBarItemImage? {
+        guard isTemplate, copy?.isTemplate != false else { return nil }
+        if let copy, !hasWidth(of: copy) { return nil }
+        let brightest = stride(from: 3, to: pixels.count, by: 4).reduce(0) { max($0, pixels[$1]) }
+        guard brightest > 0 else { return nil }
+        let factor = copy.map { $0.ink / ink } ?? max(1, Self.fullOpacity / Double(brightest))
+        guard (0.8...4).contains(factor) else { return nil }
+        var bright = pixels
+        for alpha in stride(from: 3, to: bright.count, by: 4) { bright[alpha] = UInt8(min(255, (Double(bright[alpha]) * factor).rounded())) }
+        let width = Int((image.size.width * scale).rounded()), height = Int((image.size.height * scale).rounded())
+        guard let provider = CGDataProvider(data: bright as CFData),
+              let cgImage = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+                                    decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return MenuBarItemImage(self, cgImage: cgImage, pixels: bright)
     }
 }
 

@@ -132,3 +132,36 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     let copied: [String: CGFloat] = ["timer": 80, "shield": 34, "gone": 30]
     #expect(outdatedMenuBarItemCopies(copied, now: ["timer": 36, "shield": 36]) == ["timer"])
 }
+
+@Test func menuBarItemCopyFromADimmedDisplayTakesTheBrightnessOfTheActiveOnes() throws {
+    // A white square two points wide, once in full at one pixel per point, once dimmed at two.
+    func square(scale: Int, opacity: UInt8, points: Int = 2) throws -> MenuBarItemImage {
+        try #require(MenuBarItemImage(copying: image(width: 8 * scale, height: 4 * scale) { x, y in
+            (2 * scale..<(2 + points) * scale).contains(x) && (scale..<3 * scale).contains(y) ? [opacity, opacity, opacity, opacity] : [0, 0, 0, 0]
+        }, scale: CGFloat(scale)))
+    }
+    func brightest(_ copy: MenuBarItemImage) -> UInt8 {
+        let source = copy.image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let data = source.dataProvider!.data! as Data
+        return stride(from: 3, to: data.count, by: 4).map { data[$0] }.max()!
+    }
+    let dimmed = try square(scale: 2, opacity: 80)
+    let bright = try #require(dimmed.brightened(like: square(scale: 1, opacity: 200)))
+    #expect(bright.scale == 2)
+    #expect(bright.image.size == dimmed.image.size)
+    #expect(brightest(bright) == 200)
+    // Without a copy to go by, such as of an item folded since StableBar started, it takes the usual brightness.
+    #expect(brightest(try #require(dimmed.brightened(like: nil))) == 230)
+    // The item shows something else by now.
+    #expect(try dimmed.brightened(like: square(scale: 1, opacity: 200, points: 5)) == nil)
+
+    #expect(try square(scale: 2, opacity: 200).looksLike(square(scale: 1, opacity: 200)))
+    #expect(try !square(scale: 2, opacity: 200).looksLike(square(scale: 1, opacity: 200, points: 5)))
+    var copies = SharpMenuBarItemCopies()
+    let idle = try square(scale: 1, opacity: 200), recording = try square(scale: 1, opacity: 120)
+    copies.add(bright, for: idle)
+    #expect(copies.image(for: idle) == bright)
+    #expect(copies.image(for: recording) == nil)
+    copies.add(dimmed, for: recording)
+    #expect(copies.image(for: idle) == bright)
+}
