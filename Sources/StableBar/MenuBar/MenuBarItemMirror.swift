@@ -31,10 +31,16 @@ final class MenuBarItemMirror {
     @ObservationIgnored private var refresh = MenuBarMirrorRefresh()
     @ObservationIgnored private var windows: [CGWindowID: SCWindow] = [:]
     @ObservationIgnored private var listing = MenuBarWindowListing()
-    @ObservationIgnored private var history = MenuBarMirrorHistory()
     @ObservationIgnored var requestRead: () -> Void = {}
     @ObservationIgnored private var retryPending = false
     @ObservationIgnored private var gap = MenuBarSnapshotGap()
+    /// Where the items were at the last copy, to notice the ones that moved since.
+    @ObservationIgnored private var places: [String: CGRect] = [:]
+    /// How wide each item was when its latest copy was made.
+    @ObservationIgnored private var copiedWidths: [String: CGFloat] = [:]
+
+    /// How long macOS takes to slide items to their new places, while Accessibility already reports those.
+    private static let slide: Duration = .milliseconds(700)
 
     var live: Bool { copiesAll || !references.isEmpty || !row.isEmpty }
 
@@ -82,7 +88,6 @@ final class MenuBarItemMirror {
             case .stopTimer:
                 retryPending = false
                 gap = MenuBarSnapshotGap()
-                history = MenuBarMirrorHistory()
                 timer?.invalidate()
                 timer = nil
             case .copy:
@@ -95,13 +100,12 @@ final class MenuBarItemMirror {
             case .retry:
                 due()
             case .publish:
-                let now = ProcessInfo.processInfo.systemUptime
                 let fresh: [String: MenuBarItemImage] = gap.waiting ? [:] : copied.compactMapValues { $0 }
                 let missed = gap.waiting || fresh.count < copied.count
-                let allowed = !missed || CGPreflightScreenCaptureAccess()
-                let retained = history.update(requested: allowed ? Set(copied.keys) : [], received: Set(fresh.keys), at: now)
-                var next = images.filter { !copied.keys.contains($0.key) || retained.contains($0.key) }
-                for (key, image) in fresh where retained.contains(key) { next[key] = image }
+                let allowed = CGPreflightScreenCaptureAccess()
+                for key in fresh.keys { copiedWidths[key] = places[key]?.width }
+                let outdated = outdatedMenuBarItemCopies(copiedWidths, now: places.mapValues(\.width))
+                let next = allowed ? images.filter { !outdated.contains($0.key) }.merging(fresh) { $1 } : [:]
                 if next != images {
                     let differing = next.filter { key, image in images[key].map { $0 != image } ?? false }.map(\.key)
                     images = next
@@ -127,16 +131,19 @@ final class MenuBarItemMirror {
               let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
         else { return [:] }
         let readAttribute = readAttribute
-        guard let (frames, folded) = try? await BlockingWork.run({
-            var frames: [String: CGRect] = [:]
-            for target in targets {
-                AXUIElementSetMessagingTimeout(target.element, 0.1)
-                let frame = frame(of: target.element, readAttribute)
-                if !frame.isEmpty { frames[target.key] = frame }
+        let read = {
+            try? await BlockingWork.run {
+                (StableBar.places(of: targets, readAttribute).filter { !$0.value.isEmpty }, menuBarOverflows(agent: agent, readAttribute).map(\.area))
             }
-            return (frames, menuBarOverflows(agent: agent, readAttribute).map(\.area))
-        }) else { return [:] }
-        // macOS doesn't draw the items it folds behind the overflow button; they keep their icons.
+        }
+        guard var (frames, folded) = await read() else { return [:] }
+        if frames.contains(where: { key, frame in places[key].map { $0 != frame } ?? false }) {
+            try? await Task.sleep(for: Self.slide)
+            guard !isPaused(), let settled = await read() else { return [:] }
+            (frames, folded) = settled
+        }
+        places = frames
+        // macOS doesn't draw the items it folds behind the overflow button; they keep their last copies.
         let collapsed = collapsedMenuBarItems(frames, in: folded)
         let drawn = frames.filter { !collapsed.contains($0.key) }
         guard !drawn.isEmpty else { return [:] }
@@ -170,7 +177,7 @@ final class MenuBarItemMirror {
         }
         guard !result.isEmpty else { return [:] }
         // Items that moved meanwhile were cut out of the wrong place, so they keep their last copies.
-        let now = (try? await BlockingWork.run { places(of: targets.filter { drawn[$0.key] != nil }, readAttribute) }) ?? [:]
+        let now = (try? await BlockingWork.run { StableBar.places(of: targets.filter { drawn[$0.key] != nil }, readAttribute) }) ?? [:]
         return result.filter { now[$0.key] == drawn[$0.key] }
     }
 
@@ -198,7 +205,8 @@ final class MenuBarItemMirror {
             frames.compactMapValues { frame -> ProcessedMenuBarItemImage? in
                 let rect = frame.offsetBy(dx: -windowOrigin.x, dy: -windowOrigin.y)
                     .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-                return image.cropping(to: rect).flatMap { ProcessedMenuBarItemImage(copying: $0, scale: scale) }
+                let copy = image.cropping(to: rect).flatMap { ProcessedMenuBarItemImage(copying: $0, scale: scale) }
+                return copy.flatMap { $0.isPressed ? nil : $0 }
             }
         }) else { return nil }
         return processed.mapValues(MenuBarItemImage.init)
@@ -206,7 +214,10 @@ final class MenuBarItemMirror {
 }
 
 private func places(of targets: [Target], _ readAttribute: (String, AXUIElement) -> CFTypeRef?) -> [String: CGRect] {
-    targets.reduce(into: [:]) { $0[$1.key] = frame(of: $1.element, readAttribute) }
+    targets.reduce(into: [:]) {
+        AXUIElementSetMessagingTimeout($1.element, 0.1)
+        $0[$1.key] = frame(of: $1.element, readAttribute)
+    }
 }
 
 /// An item to copy. Accessibility elements can be read from any thread.
@@ -256,10 +267,18 @@ func collapsedMenuBarItems(_ frames: [String: CGRect], in folded: [CGRect]) -> S
     Set(frames.filter { _, frame in folded.contains { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }.keys)
 }
 
+/// The items whose copies no longer show them: macOS isn't drawing them, and their width isn't what it was when copied,
+/// as for a timer that ended meanwhile. Displays differ by a few points in the room they give an item.
+func outdatedMenuBarItemCopies(_ copied: [String: CGFloat], now: [String: CGFloat]) -> Set<String> {
+    Set(copied.filter { key, width in now[key].map { abs($0 - width) > 6 } ?? false }.keys)
+}
+
 /// A menu bar item's pixels, without the empty columns at its sides.
 struct MenuBarItemImage: Equatable {
     let image: NSImage
     private let pixels: Data
+    /// Whether the copy holds the background macOS draws behind an item whose menu is open.
+    let isPressed: Bool
 
     /// Whether the item is drawn in one color, as most are: the bar then draws it in its own color.
     var isTemplate: Bool { image.isTemplate }
@@ -278,6 +297,7 @@ struct MenuBarItemImage: Equatable {
         image = NSImage(cgImage: processed.cgImage, size: processed.size)
         image.isTemplate = processed.isTemplate
         pixels = processed.pixels
+        isPressed = processed.isPressed
     }
 }
 
@@ -286,6 +306,7 @@ private struct ProcessedMenuBarItemImage: @unchecked Sendable {
     let pixels: Data
     let size: NSSize
     let isTemplate: Bool
+    let isPressed: Bool
 
     init?(copying source: CGImage, scale: CGFloat) {
         let width = source.width, height = source.height
@@ -341,6 +362,9 @@ private struct ProcessedMenuBarItemImage: @unchecked Sendable {
         }
         guard right >= left else { return nil }
         let isTemplate = colored * 50 <= solid
+        // Items keep some room at their sides; only the background of a pressed one goes from edge to edge.
+        let middle = height / 2 * width * 4
+        isPressed = isTemplate && bytes[middle + 3] > 64 && bytes[middle + (width - 1) * 4 + 3] > 64
         if isTemplate {
             // Dimmer parts of a white item are gray rather than transparent, so brightness becomes opacity; a black item's, the reverse.
             let isLight = light > opacity / 2

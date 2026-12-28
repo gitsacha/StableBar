@@ -56,17 +56,6 @@ struct MenuBarMirrorRefresh: StateMachine {
     }
 }
 
-/// A miss must never extend the lifetime of stale text or keep a removed item.
-struct MenuBarMirrorHistory {
-    private var lastSuccess: [String: TimeInterval] = [:]
-
-    mutating func update(requested: Set<String>, received: Set<String>, at now: TimeInterval) -> Set<String> {
-        lastSuccess = lastSuccess.filter { requested.contains($0.key) && now - $0.value < 5 }
-        for key in received.intersection(requested) { lastSuccess[key] = now }
-        return Set(lastSuccess.keys)
-    }
-}
-
 /// An empty AX read while displays change is inconclusive. Keep the previous
 /// snapshot briefly, without renewing its lifetime after another empty read.
 struct MenuBarSnapshotGap: StateMachine {

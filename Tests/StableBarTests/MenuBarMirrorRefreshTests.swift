@@ -55,14 +55,6 @@ import Testing
     #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
 }
 
-@Test func missedFramesExpireIndependentlyAndRemovedItemsDisappearImmediately() {
-    var history = MenuBarMirrorHistory()
-    let items: Set<String> = ["clock", "speed", "removed"]
-    _ = history.update(requested: items, received: items, at: 0)
-    #expect(history.update(requested: ["clock", "speed"], received: ["clock", "removed"], at: 2) == ["clock", "speed"])
-    #expect(history.update(requested: ["clock", "speed"], received: [], at: 5) == ["clock"])
-}
-
 @Test func anEmptyMenuReadRetriesOnceAndKeepsItsOriginalDeadline() {
     var gap = MenuBarSnapshotGap()
     #expect(gap.handle(.read(empty: true, at: 0)) == [.retry])

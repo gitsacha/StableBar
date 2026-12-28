@@ -114,3 +114,19 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     """#)
     #expect(DataSourceRegistry.builtIn.permissions(for: configuration) == [.accessibility, .screenRecording])
 }
+
+@Test func menuBarItemCopyWithABackgroundFromEdgeToEdgeIsPressed() throws {
+    func copy(_ color: @escaping (Int, Int) -> [UInt8]) throws -> MenuBarItemImage {
+        try #require(MenuBarItemImage(copying: image(width: 8, height: 6, color: color), scale: 1))
+    }
+    let clear: [UInt8] = [0, 0, 0, 0], white: [UInt8] = [255, 255, 255, 255], blue: [UInt8] = [0, 0, 255, 255]
+    #expect(try copy { x, y in y == 0 || y == 5 ? clear : x == 4 ? [0, 0, 0, 255] : white }.isPressed)
+    #expect(try !copy { x, _ in x == 0 || x == 7 ? clear : white }.isPressed)
+    // An item with a colored background of its own, such as a recording's timer.
+    #expect(try !copy { _, _ in blue }.isPressed)
+}
+
+@Test func menuBarItemCopyIsOutdatedOnceItsItemHasAnotherWidth() {
+    let copied: [String: CGFloat] = ["timer": 80, "shield": 34, "gone": 30]
+    #expect(outdatedMenuBarItemCopies(copied, now: ["timer": 36, "shield": 36]) == ["timer"])
+}
