@@ -501,13 +501,7 @@ final class AppMenu: NSObject {
         } else {
             guard let (place, overflow) = await read(true), let unfolded = overflow,
                   MenuBarSpacer.isCloserFolded(place, to: x, edge: unfolded.area.maxX) else { return false }
-            await mouse.press(unfolded.button)
-            var isFolded = false
-            for _ in 0..<25 where !isFolded {
-                try? await sleep(.milliseconds(20))
-                isFolded = await read(false)?.1 != nil
-            }
-            guard isFolded else { return false }
+            guard await fold(unfolded, agent: agent) else { return false }
             // The app hears of its item's new place a little after Accessibility reports it.
             try? await sleep(.milliseconds(300))
         }
@@ -518,6 +512,18 @@ final class AppMenu: NSObject {
         for _ in 0..<30 {
             try? await sleep(.milliseconds(20))
             if showsPanel(pid) { return true }
+        }
+        return false
+    }
+
+    /// Folds the items `overflow` unfolded, and waits until they are. False if they don't.
+    private func fold(_ overflow: MenuBarOverflow, agent: pid_t) async -> Bool {
+        let readAttribute = readAttribute, sleep = sleep
+        await mouse.press(overflow.button)
+        for _ in 0..<25 {
+            try? await sleep(.milliseconds(20))
+            let folded = (try? await BlockingWork.run { menuBarOverflows(agent: agent, readAttribute).map(\.area) }) ?? []
+            if folded.contains(where: { $0.minX == overflow.area.minX && $0.minY == overflow.area.minY }) { return true }
         }
         return false
     }
@@ -536,7 +542,18 @@ final class AppMenu: NSObject {
         let places = {
             try? await BlockingWork.run { (frame(of: item, readAttribute), menuBarOverflows(agent: agent, readAttribute).map(\.area)) }
         }
-        guard let (start, folded) = await places(), !start.isEmpty else { return }
+        guard var (start, folded) = await places(), !start.isEmpty else { return }
+        // Beside unfolded items, one that moves left jumps over the notch or gets folded itself, so they fold first.
+        let place = start
+        if place.midX > x, let unfolded = try? await BlockingWork.run({
+            menuBarOverflows(agent: agent, unfolded: true, readAttribute).first {
+                $0.area.minY <= place.midY && place.midY <= $0.area.maxY && $0.area.minX <= place.minX && $0.area.maxX <= place.minX + 1
+                    && x > $0.area.maxX - MenuBarSpacer.notchReach
+            }
+        }), await fold(unfolded, agent: agent) {
+            guard let settled = await places(), !settled.0.isEmpty else { return }
+            (start, folded) = settled
+        }
         let shift = MenuBarSpacer.shift(of: start, to: x, folded: folded)
         guard shift > 0 else { return }
         spacer.shift = shift

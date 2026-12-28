@@ -10,6 +10,9 @@ final class MenuBarSpacer {
     /// A smaller shift isn't worth moving the menu bar's items for.
     static let least: CGFloat = 24
 
+    /// How far left of the overflow button's right edge the notch still begins: an icon that near can't have an item under it.
+    nonisolated static let notchReach: CGFloat = 200
+
     private var item: NSStatusItem?
     /// How far the other items move left.
     var shift: CGFloat = 0 {
@@ -36,7 +39,7 @@ final class MenuBarSpacer {
     /// An unfolded item can still move left, so only one left of `x` is off.
     static func isCloserFolded(_ place: CGRect?, to x: CGFloat, edge: CGFloat) -> Bool {
         let folded = abs(edge - 20 - x)
-        guard let place else { return folded < 200 || x > edge }
+        guard let place else { return folded < notchReach || x > edge }
         return x - place.midX > folded + least
     }
 
