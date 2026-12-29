@@ -150,24 +150,29 @@ final class MenuBarItemMirror {
             }
         }
         guard var (frames, folded) = await read() else { return [:] }
-        if frames.contains(where: { key, frame in places[key].map { $0 != frame } ?? false }) {
+        // The items that kept their places for as long as a slide takes. The others keep their last copies.
+        var still = frames
+        if frames != places {
             try? await Task.sleep(for: Self.slide)
             guard !isPaused(), let settled = await read() else { return [:] }
             (frames, folded) = settled
+            still = unmovedMenuBarItems(still, now: frames)
         }
         // Unfolded items stay so until macOS folds them again. Where it can't unfold them, there's no use in asking often.
         if mayUnfold(), Date().timeIntervalSince(lastUnfold) > 10,
            let overflow = folded.first(where: { !collapsedMenuBarItems(frames, in: [$0.area]).isEmpty }) {
             lastUnfold = Date()
             _ = try? await BlockingWork.run { AXUIElementPerformAction(overflow.button, kAXPressAction as CFString) }
+            guard let unfolding = await read() else { return [:] }
             try? await Task.sleep(for: Self.slide)
             guard !isPaused(), let unfolded = await read() else { return [:] }
             (frames, folded) = unfolded
+            still = unmovedMenuBarItems(unfolding.0, now: frames)
         }
         places = frames
         // macOS doesn't draw the items it folds behind the overflow button; they keep their last copies.
         let collapsed = collapsedMenuBarItems(frames, in: folded.map(\.area))
-        let drawn = frames.filter { !collapsed.contains($0.key) }
+        let drawn = still.filter { !collapsed.contains($0.key) }
         guard !drawn.isEmpty else { return [:] }
         let points = drawn.values.map { CGPoint(x: $0.midX, y: $0.midY) }
         var result: [String: MenuBarItemImage] = [:]
@@ -188,7 +193,7 @@ final class MenuBarItemMirror {
                         result[key] == nil && window.frame.contains(CGPoint(x: rect.midX, y: rect.midY))
                     }
                     guard !pending.isEmpty else { continue }
-                    guard let images = await capture(pending, in: window) else {
+                    guard let images = await steadyCapture(pending, in: window, known: sources) else {
                         failed = true
                         continue
                     }
@@ -200,7 +205,8 @@ final class MenuBarItemMirror {
         guard !result.isEmpty else { return [:] }
         // Items that moved meanwhile were cut out of the wrong place, so they keep their last copies.
         let now = (try? await BlockingWork.run { StableBar.places(of: targets.filter { drawn[$0.key] != nil }, readAttribute) }) ?? [:]
-        return result.filter { now[$0.key] == drawn[$0.key] }
+        let unmoved = unmovedMenuBarItems(drawn, now: now)
+        return result.filter { unmoved[$0.key] != nil }
     }
 
     /// Finds sharper copies of the items whose latest one, in `sources`, comes from a display with a lower resolution than
@@ -225,13 +231,20 @@ final class MenuBarItemMirror {
         for target in wanted { sharpened[target.key] = now }
         let sharpest = windows.values.filter { CGFloat(SCContentFilter(desktopIndependentWindow: $0).pointPixelScale) >= best }
         let readAttribute = readAttribute, heights = places.mapValues(\.height)
-        guard !sharpest.isEmpty, let bars = try? await BlockingWork.run({
-            menuBarItemPlaces(of: wanted, heights: heights, agent: agent, readAttribute)
-        }) else { return }
-        let found = sharpest.compactMap { window in bars.first { $0.bar == window.frame && !$0.items.isEmpty }.map { (window, $0.items) } }
+        guard !sharpest.isEmpty else { return }
+        let read = {
+            try? await BlockingWork.run { menuBarItemPlaces(of: wanted, heights: heights, agent: agent, readAttribute) }
+        }
+        // Other displays' items slide too, and nothing says when they last did.
+        guard let first = await read() else { return }
+        try? await Task.sleep(for: Self.slide)
+        guard !isPaused(), let second = await read() else { return }
+        let bars = second.map { bar, items in (bar, unmovedMenuBarItems(first.first { $0.bar == bar }?.items ?? [:], now: items)) }
+        let found = sharpest.compactMap { window in bars.first { $0.0 == window.frame && !$0.1.isEmpty }.map { (window, $0.1) } }
         for (window, items) in found.sorted(by: { $0.1.count > $1.1.count }) {
-            guard let copies = await capture(items, in: window), !copies.isEmpty else { continue }
-            for (key, copy) in copies {
+            guard let copies = await steadyCapture(items, in: window), !copies.isEmpty else { continue }
+            let now = unmovedMenuBarItems(items, now: await read()?.first { $0.bar == window.frame }?.items ?? [:])
+            for (key, copy) in copies where now[key] != nil {
                 if let image = copy.brightened(like: sources[key]) { sharp[key, default: .init()].add(image, for: sources[key]) }
             }
             return
@@ -245,6 +258,18 @@ final class MenuBarItemMirror {
         } ?? []
         windows = Dictionary(found.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
         return found.map { MenuBarWindowListing.Window(id: $0.windowID, frame: $0.frame) }
+    }
+
+    /// The items cut out of a capture of `window`, without those that look different from their copy in `known` and
+    /// different again a moment later, as while they slide past their places. Nil when it can't be captured.
+    private func steadyCapture(_ frames: [String: CGRect], in window: SCWindow,
+                               known: [String: MenuBarItemImage] = [:]) async -> [String: MenuBarItemImage]? {
+        guard let images = await capture(frames, in: window) else { return nil }
+        let new = images.filter { known[$0.key] != $0.value }
+        guard !new.isEmpty else { return images }
+        try? await Task.sleep(for: .milliseconds(200))
+        guard let again = await capture(frames.filter { new[$0.key] != nil }, in: window) else { return nil }
+        return images.filter { key, image in new[key] == nil || again[key] == image }
     }
 
     /// The items cut out of one capture of `window`, or nil when it can't be captured, as after MenuBarAgent restarts.
@@ -370,6 +395,12 @@ func menuBarOverflows(agent: pid_t, unfolded: Bool = false, _ readAttribute: (St
 /// The items macOS folds behind an overflow button: those whose middle is in a folded area.
 func collapsedMenuBarItems(_ frames: [String: CGRect], in folded: [CGRect]) -> Set<String> {
     Set(frames.filter { _, frame in folded.contains { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }.keys)
+}
+
+/// The items of `frames` that are in the same place `now`. Accessibility has an item's new place as soon as it starts to
+/// slide there, so one that keeps its place for a slide's length is drawn in it.
+func unmovedMenuBarItems(_ frames: [String: CGRect], now: [String: CGRect]) -> [String: CGRect] {
+    frames.filter { now[$0.key] == $0.value }
 }
 
 /// The items whose copies no longer show them: macOS isn't drawing them, and their width isn't what it was when copied,

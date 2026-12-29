@@ -128,6 +128,12 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     #expect(try !copy { _, y in y == 0 || y == 5 ? clear : blue }.isPressed)
 }
 
+@Test func onlyMenuBarItemsThatKeptTheirPlacesAreCopied() {
+    let shield = CGRect(x: 100, y: 0, width: 34, height: 24), timer = CGRect(x: 134, y: 0, width: 60, height: 24)
+    let before = ["shield": shield, "timer": timer, "gone": timer]
+    #expect(unmovedMenuBarItems(before, now: ["shield": shield, "timer": timer.offsetBy(dx: 20, dy: 0), "new": shield]) == ["shield": shield])
+}
+
 @Test func menuBarItemCopyIsOutdatedOnceItsItemHasAnotherWidth() {
     let copied: [String: CGFloat] = ["timer": 80, "shield": 34, "gone": 30]
     #expect(outdatedMenuBarItemCopies(copied, now: ["timer": 36, "shield": 36]) == ["timer"])
