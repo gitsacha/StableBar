@@ -369,7 +369,6 @@ final class ScriptWidget {
                 if Task.isCancelled { return }
                 timer?.cancel()
                 awaitsOutput = true
-                waitingRefresh = nil
                 if event.canWait, let rest {
                     await rest.value
                     if Task.isCancelled { return }
