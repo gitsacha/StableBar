@@ -171,3 +171,24 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     copies.add(dimmed, for: recording)
     #expect(copies.image(for: idle) == bright)
 }
+
+@Test func aMenuBarItemDrawnByAnotherDisplayHasNotChanged() throws {
+    // A white item with softer sides, six points wide, and with `dot` a badge in its middle.
+    func item(_ opacity: Double, side: Double = 0.5, dot: Bool = false) throws -> MenuBarItemImage {
+        try #require(MenuBarItemImage(copying: image(width: 10, height: 6) { x, y in
+            guard (2..<8).contains(x), (1..<5).contains(y) else { return [0, 0, 0, 0] }
+            let isHole = x == 4 && y == 2 && !dot
+            let value = UInt8(255 * opacity * (isHole ? 0 : x == 2 || x == 7 ? side : 1))
+            return [value, value, value, value]
+        }, scale: 1))
+    }
+    let shown = try item(0.9)
+    #expect(try item(0.896) != shown)
+    #expect(try item(0.896).showsSame(as: shown))
+    // Dimmed, as on an inactive display, also where that costs it its faint sides.
+    #expect(try item(0.3).showsSame(as: shown))
+    #expect(try item(0.3, side: 0.1).showsSame(as: item(0.9, side: 0.1)))
+    #expect(try item(0.9, side: 0.1).showsSame(as: item(0.3, side: 0.1)))
+    #expect(try !item(0.9, dot: true).showsSame(as: shown))
+    #expect(try !item(0.3, dot: true).showsSame(as: shown))
+}

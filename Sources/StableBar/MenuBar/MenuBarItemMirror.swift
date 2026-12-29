@@ -117,8 +117,8 @@ final class MenuBarItemMirror {
                 for key in fresh.keys { copiedWidths[key] = places[key]?.width }
                 let outdated = outdatedMenuBarItemCopies(copiedWidths, now: places.mapValues(\.width))
                 let next = allowed ? sources.filter { !outdated.contains($0.key) }.merging(fresh) { $1 } : [:]
-                // Displays of different resolutions draw the same item differently, which isn't a change.
-                let differing = next.filter { key, copy in sources[key].map { $0 != copy && $0.scale == copy.scale } ?? false }.map(\.key)
+                // Every display draws the same item a little differently, which isn't a change.
+                let differing = next.filter { key, copy in sources[key].map { $0.scale == copy.scale && !copy.showsSame(as: $0) } ?? false }.map(\.key)
                 sources = next
                 sharp = allowed ? sharp.filter { !outdated.contains($0.key) } : [:]
                 let shown = next.merging(sharp.compactMap { key, copies in copies.image(for: next[key]).map { (key, $0) } }) { $1 }
@@ -457,6 +457,28 @@ struct MenuBarItemImage: Equatable {
     /// Whether this can be `copy` in another resolution.
     func looksLike(_ copy: MenuBarItemImage) -> Bool {
         isTemplate == copy.isTemplate && hasWidth(of: copy) && (0.75...1.33).contains(ink / copy.ink)
+    }
+
+    /// Whether this shows what `copy` of the same resolution does. Displays round colors differently, and macOS dims the
+    /// items of the inactive ones, which can cost an item a faint column at a side.
+    func showsSame(as copy: MenuBarItemImage) -> Bool {
+        if self == copy { return true }
+        guard isTemplate == copy.isTemplate, image.size.height == copy.image.size.height, ink > 0, copy.ink > 0 else { return false }
+        let (bright, dim) = ink > copy.ink ? (self, copy) : (copy, self)
+        let factor = bright.ink / dim.ink
+        let height = Int((image.size.height * scale).rounded())
+        let width = bright.pixels.count / height / 4, dimWidth = dim.pixels.count / height / 4
+        guard abs(width - dimWidth) <= 2 else { return false }
+        func value(_ copy: MenuBarItemImage, _ width: Int, _ x: Int, _ y: Int, _ channel: Int) -> Double {
+            (0..<width).contains(x) ? Double(copy.pixels[(y * width + x) * 4 + channel]) : 0
+        }
+        return (min(0, width - dimWidth)...max(0, width - dimWidth)).contains { shift in
+            (0..<height).allSatisfy { y in
+                (min(0, shift)..<max(width, dimWidth + shift)).allSatisfy { x in
+                    (0..<4).allSatisfy { abs(value(bright, width, x, y, $0) - value(dim, dimWidth, x - shift, y, $0) * factor) < 40 }
+                }
+            }
+        }
     }
 
     /// The most opaque macOS draws an item that isn't dimmed.
