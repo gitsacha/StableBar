@@ -86,3 +86,22 @@ private func look(_ title: String = "App", _ width: Int = 30) -> RecentMenuBarIt
         _ = try loader.load(url, data: Data(json.replacing("\"recent\":2", with: "\"recent\":-1").utf8))
     }
 }
+
+@Test func whatDiffersRightAfterAnotherDisplayTakesOverIsNotAChange() {
+    var items = RecentMenuBarItems()
+    items.uses(1, at: start)
+    items.read(["a": look(), "b": look()], at: start)
+    items.changed(["a"], at: start + 1)
+    #expect(items.keys(at: start + 1) == ["a"], "The first display isn't a switch")
+    items.uses(2, at: start + 700)
+    items.changed(["a"], at: start + 700)
+    items.read(["a": look(), "b": look("App", 40)], at: start + 703)
+    #expect(items.keys(at: start + 703).isEmpty)
+    items.uses(2, at: start + 706)
+    items.changed(["b"], at: start + 706)
+    #expect(items.keys(at: start + 706) == ["b"])
+    items.uses(nil, at: start + 720)
+    items.uses(1, at: start + 721)
+    items.clicked("a", at: start + 721)
+    #expect(items.keys(at: start + 721) == ["a", "b"], "A click always counts")
+}
