@@ -131,6 +131,10 @@ struct SoundDetails: View {
                             ForEach(Bluetooth.audioDevices(from: bluetooth, missingFrom: devices)) { headphones in
                                 connectRow(headphones)
                             }
+                            // macOS tells only its own apps which AirPlay speakers there are, so its Sound menu picks one.
+                            SoundDeviceRow(name: "AirPlay…", symbol: "airplayaudio", selected: false, radius: cardRadius, appearance: appearance) {
+                                context.pressMenuBarItem(MenuBarItemReference(app: "com.apple.controlcenter", item: "com.apple.menuextra.sound"))
+                            }
                         }
                     }
                     .hoverLens(appearance.foreground.opacity(0.1), cornerRadius: cardRadius)
