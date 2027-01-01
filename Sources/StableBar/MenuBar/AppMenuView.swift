@@ -18,6 +18,12 @@ extension AppMenuView {
         }
         return count
     }
+
+    /// Whether a title is the app's name with its menus expanded beside it, which stays highlighted to show whose menus
+    /// they are, as macOS does with the item a submenu belongs to.
+    static func leadsMenus(index: Int, expandOnHover: Bool, expanded: Bool) -> Bool {
+        index == 0 && expandOnHover && expanded
+    }
 }
 
 /// How much narrower than all its menus the bar needs an App menus widget to be; 0 shows every menu.
@@ -86,6 +92,8 @@ struct AppMenuView: View {
     }
 
     var body: some View {
+        // A scene has no pointer to expand the menus, so the title it draws under one holds them open.
+        let expanded = expanded || sampleHovered != nil
         let collapsed = expandOnHover && !expanded
         let count = collapsed ? min(items.count, 1)
             : shrink > 0.5 && !isAppleMenu ? widths.map { Self.visibleCount(widths: $0, available: $0.reduce(0, +) - shrink, overflowWidth: overflowWidth) } ?? items.count
@@ -103,7 +111,8 @@ struct AppMenuView: View {
                 AppMenuTitle(item: item, index: index, isAppleMenu: isAppleMenu,
                              appIcon: displayMode.showsIcon(forMenuIndex: index, isAppleMenu: isAppleMenu) ? appIcon : nil,
                              appleLogo: appleLogo, appearance: appearance, padding: padding,
-                             highlighted: openAnchor.map { $0 == anchor } ?? (hoveredItem == item || index == sampleHovered),
+                             highlighted: Self.leadsMenus(index: index, expandOnHover: expandOnHover, expanded: expanded)
+                                 || openAnchor.map { $0 == anchor } ?? (hoveredItem == item || index == sampleHovered),
                              isOpen: openAnchor != nil && openAnchor == anchor, anchors: $anchors,
                              titles: appMenu.tracking.titles) {
                     open(item, anchors[index]!)
