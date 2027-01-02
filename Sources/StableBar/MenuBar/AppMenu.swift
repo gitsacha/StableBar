@@ -396,9 +396,14 @@ final class AppMenu: NSObject {
         }
     }
 
+    /// Clicks the item in the macOS menu bar, or opens Control Center for one of its controls that isn't in the menu bar.
     func press(_ reference: MenuBarItemReference) {
         Task {
-            guard await readMenuBarItems(requestingAccess: true), let item = menuBarItems.first(where: reference.matches) else { return }
+            guard await readMenuBarItems(requestingAccess: true) else { return }
+            guard let item = menuBarItems.first(where: reference.matches) else {
+                if reference.app == "com.apple.controlcenter" { toggleControlCenter() }
+                return
+            }
             press(item.entry)
         }
     }
