@@ -1222,8 +1222,10 @@ private func text(in element: AXUIElement, _ readAttribute: (String, AXUIElement
 
 private func showsPanel(_ pid: pid_t) -> Bool {
     let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]]
+    // Above menus are overlays that stay up, such as the ones MonitorControl dims a display with.
+    let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
     return windows.contains {
-        $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as! Int > 0
+        $0[kCGWindowOwnerPID as String] as? pid_t == pid && (1...menuLevel).contains($0[kCGWindowLayer as String] as! Int)
             && CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary)!.height > 100
     }
 }
