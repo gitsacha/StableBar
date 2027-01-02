@@ -29,6 +29,16 @@ struct MenuBarItemsRow: View {
         return stride(from: 0, to: items.count, by: columns).map { Array(items[$0..<min($0 + columns, items.count)]) }
     }
 
+    /// The widest an item can be and still set the width of the others' cells.
+    private static let widestCell: Double = 44
+
+    /// `widths` evened out so wrapped lines form columns: each item gets the widest one's room, but an item much wider
+    /// than an icon, such as one with text, only takes its own.
+    static func cellWidths(_ widths: [Double]) -> [Double] {
+        let cell = widths.filter { $0 <= widestCell }.max() ?? 0
+        return widths.map { max($0, cell) }
+    }
+
     /// Where items of `widths` go, in order, each line from the row's leading edge.
     static func slots(widths: [Double], columns: Int?) -> [CGRect] {
         lines(for: widths, columns: columns).enumerated().flatMap { line, widths in

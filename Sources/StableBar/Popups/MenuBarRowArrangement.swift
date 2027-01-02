@@ -64,11 +64,12 @@ final class MenuBarRowArrangement {
         var slots: [CGRect] = []
     }
 
-    /// With `live` items, each is as wide as in the menu bar.
+    /// `live` items get cells that fit them as they are in the menu bar.
     init(_ items: [MenuBarItem], columns: Int?, live: Bool, clock: SpringClock = .shared) {
         self.columns = columns
         self.clock = clock
-        tiles = items.map { Tile($0, width: live ? $0.width : MenuBarItemsRow.itemSize, clock: clock) }
+        let widths = MenuBarItemsRow.cellWidths(items.map { live ? $0.width : MenuBarItemsRow.itemSize })
+        tiles = zip(items, widths).map { Tile($0, width: $1, clock: clock) }
         for (tile, slot) in zip(tiles, slots(of: tiles)) {
             tile.x.jump(slot.minX)
             tile.y.jump(slot.minY)

@@ -139,3 +139,8 @@ func menuBarItemsColumnsRejectsInvalidValues(value: String) {
     #expect(clicked.map(\.frame.midX) == [700, 900])
     #expect(clicked.allSatisfy { $0.frame.height == 32 })
 }
+
+@Test @MainActor func menuBarItemsShareACellWidthUnlessTheyHoldText() {
+    #expect(MenuBarItemsRow.cellWidths([30, 40, 38, 69]) == [40, 40, 40, 69])
+    #expect(MenuBarItemsRow.cellWidths([69]) == [69] && MenuBarItemsRow.cellWidths([]).isEmpty)
+}
