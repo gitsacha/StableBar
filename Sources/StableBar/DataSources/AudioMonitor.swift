@@ -189,6 +189,10 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         fields["volume"] = percent
         if muteStatus == noErr { fields["muted"] = String(muted != 0) }
         var icon = Self.icon(volume: volume, muted: muted != 0)
+        if !input, muted == 0 {
+            let row = Self.details(of: device).merging(["name": name]) { $1 }
+            if let headphones = SoundDetails.headphoneSymbol(for: row) { icon = headphones }
+        }
         if input {
             let inUse = isRecording(from: device)
             fields["inUse"] = String(inUse)
@@ -457,15 +461,67 @@ final class AudioMonitor: ChangeMonitor, @unchecked Sendable {
         let uid = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID,
                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         let shown = devices.filter { hasStreams($0, scope: scope) && string(of: $0, at: uid)?.hasPrefix(AppAudioTap.uidPrefix) != true }
-        return deviceRows(shown, selected: selected, name: name(of:))
+        return deviceRows(shown, selected: selected, details: details(of:), name: name(of:))
     }
 
     /// A row for each of `devices` whose name can be read, `selected` for the default device. A device
     /// that is being unplugged may no longer tell its name, and the list leaves it out.
-    static func deviceRows(_ devices: [AudioDeviceID], selected: AudioDeviceID, name: (AudioDeviceID) throws -> String) -> [[String: String]] {
+    static func deviceRows(_ devices: [AudioDeviceID], selected: AudioDeviceID, details: (AudioDeviceID) -> [String: String] = { _ in [:] },
+                           name: (AudioDeviceID) throws -> String) -> [[String: String]] {
         devices.compactMap { device in
-            (try? name(device)).map { ["id": String(device), "name": $0, "selected": device == selected ? "true" : ""] }
+            (try? name(device)).map {
+                details(device).merging(["id": String(device), "name": $0, "selected": device == selected ? "true" : ""]) { $1 }
+            }
         }
+    }
+
+    /// How `device` connects, as `transport`, and for a Bluetooth one its `address` and Apple's `product` ID.
+    private static func details(of device: AudioDeviceID) -> [String: String] {
+        func global(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+            AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        }
+        var address = global(kAudioDevicePropertyTransportType)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return [:] }
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: return ["transport": "builtIn"]
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return ["transport": "display"]
+        case kAudioDeviceTransportTypeAirPlay: return ["transport": "airPlay"]
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return bluetoothDetails(uid: string(of: device, at: global(kAudioDevicePropertyDeviceUID)) ?? "",
+                                    model: string(of: device, at: global(kAudioDevicePropertyModelUID)) ?? "")
+        default: return [:]
+        }
+    }
+
+    /// CoreAudio names a Bluetooth device by its address, as `AA-BB-CC-DD-EE-FF:output`, and its model by the product
+    /// and vendor IDs in hexadecimal, as `200e 4c`.
+    static func bluetoothDetails(uid: String, model: String) -> [String: String] {
+        var details = ["transport": "bluetooth"]
+        let address = String(uid.prefix(17))
+        if address.wholeMatch(of: /[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}/) != nil {
+            details["address"] = BluetoothDevice.normalize(address: address)
+        }
+        let ids = model.split(separator: " ").map { Int($0, radix: 16) }
+        if ids.count == 2, ids[1] == Bluetooth.appleVendor, let product = ids[0] { details["product"] = String(product) }
+        return details
+    }
+
+    /// Makes the Bluetooth device at `address` the default output, waiting for CoreAudio to list it: a headset's sound
+    /// arrives a moment after its connection.
+    static func selectBluetoothOutput(address: String, name: String, attempts: Int = 20, interval: Duration = .milliseconds(500)) async throws {
+        for attempt in 0..<attempts {
+            if attempt > 0 { try await Task.sleep(for: interval) }
+            let selected = try await BlockingWork.run {
+                guard let row = try devices(scope: kAudioDevicePropertyScopeOutput, selected: AudioDeviceID(kAudioObjectUnknown))
+                    .first(where: { $0["address"] == address }) else { return false }
+                try setDefaultDevice(row["id"]!, input: false)
+                return true
+            }
+            if selected { return }
+        }
+        throw CommandFailure(message: "\(name) connected, but its sound isn’t available.")
     }
 
     static func hasStreams(_ device: AudioDeviceID, scope: AudioObjectPropertyScope) -> Bool {

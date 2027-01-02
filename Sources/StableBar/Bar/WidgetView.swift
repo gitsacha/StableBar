@@ -97,6 +97,18 @@ struct WidgetView: View {
 
     private var isSound: Bool { widget.layout == nil && store.configuration?.providerType(of: widget) == DataSourceType.audio.name }
 
+    @ViewBuilder private var actionCapture: some View {
+        let volume = isSound ? store.widgetScripts.scripts[widget.id]?.value("volume") : nil
+        if store.barEditing.allowsWidgetActions, widget.actions != nil || volume != nil {
+            WidgetActionCapture(actions: widget.actions ?? WidgetActions(), display: monitor, volume: volume, setVolume: { value in
+                try? await BlockingWork.run { try AudioMonitor.setVolume(value) }
+            }) { command, context in
+                store.widgetScripts.runAction(command, widget: widget,
+                                              event: ScriptEvent(sender: context.sender, environment: context.environment))
+            }
+        }
+    }
+
     /// `tile` as a button for its click action, popup or link, or as it is while the bar is being
     /// edited, when it takes no clicks. `isOpen` tells whether the popup it opens is open.
     @ViewBuilder private func clickable(_ tile: some View, chrome: WidgetChrome?, isOpen: Bool) -> some View {
@@ -371,12 +383,7 @@ struct WidgetView: View {
             }
         }
         .overlay {
-            if store.barEditing.allowsWidgetActions, let actions = widget.actions {
-                WidgetActionCapture(actions: actions, display: monitor) { command, context in
-                    store.widgetScripts.runAction(command, widget: widget,
-                                                  event: ScriptEvent(sender: context.sender, environment: context.environment))
-                }
-            }
+            actionCapture
         }
         .modifier(WidgetTrackpadModifier(widget: widget, monitor: monitor, defaults: defaults, popupDefaults: popupDefaults,
                                          store: store, anchor: clickAnchor,

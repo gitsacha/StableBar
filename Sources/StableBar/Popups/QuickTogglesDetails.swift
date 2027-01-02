@@ -902,7 +902,7 @@ struct BarTooltip: ViewModifier {
 
 /// A spinner drawn by SwiftUI. AppKit's, like any AppKit view in the panel, would draw what comes after it in layers of
 /// their own, which move apart from their cards as the panel grows and shrinks.
-private struct Spinner: View {
+struct Spinner: View {
     var size = 10.0
     @Environment(\.fixedDate) private var fixedDate
 

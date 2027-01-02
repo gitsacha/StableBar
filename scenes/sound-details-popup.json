@@ -52,5 +52,5 @@
   "appearances": ["dark"],
   "draw": "popup",
   "widget": "sound",
-  "height": 640
+  "height": 680
 }

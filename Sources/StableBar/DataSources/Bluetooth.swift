@@ -52,7 +52,7 @@ enum Bluetooth {
         }
         for (name, properties) in connectedEntries {
             let minorType = properties["device_minorType"] as? String ?? ""
-            let (kind, icon) = kindAndIcon(minorType: minorType, name: name)
+            let (kind, icon) = kindAndIcon(minorType: minorType, name: name, product: appleProduct(of: properties))
             let address = (properties["device_address"] as? String).map(BluetoothDevice.normalize(address:)) ?? ""
             let id = address.isEmpty ? name : address
             let parts = batteryParts(properties: properties, name: name, accessoryBatteries: accessoryBatteries,
@@ -75,7 +75,7 @@ enum Bluetooth {
 
         for (name, properties) in controllers.flatMap({ $0["device_not_connected"] as? [[String: [String: Any]]] ?? [] }).flatMap({ $0 }) {
             let minorType = properties["device_minorType"] as? String ?? ""
-            let (kind, icon) = kindAndIcon(minorType: minorType, name: name)
+            let (kind, icon) = kindAndIcon(minorType: minorType, name: name, product: appleProduct(of: properties))
             let address = (properties["device_address"] as? String).map(BluetoothDevice.normalize(address:)) ?? ""
             let id = address.isEmpty ? name : address
             pairedRows.append(["id": id, "address": address, "name": name, "kind": kind, "icon": icon,
@@ -131,7 +131,35 @@ enum Bluetooth {
         }
     }
 
-    static func kindAndIcon(minorType: String, name: String) -> (kind: String, icon: String) {
+    static let appleVendor = 0x4C
+
+    private static func appleProduct(of properties: [String: Any]) -> Int? {
+        func number(_ key: String) -> Int? { (properties[key] as? String).flatMap { Int($0.replacing("0x", with: ""), radix: 16) } }
+        return number("device_vendorID") == appleVendor ? number("device_productID") : nil
+    }
+
+    /// The symbol for the AirPods with Apple's `product` ID, which tells the model whatever they're named.
+    static func airPodsIcon(product: Int) -> String? {
+        switch product {
+        case 0x2002, 0x200F, 0x2013, 0x2019, 0x201B: "airpods"
+        case 0x200E, 0x2014, 0x2024, 0x2027: "airpodspro"
+        case 0x200A, 0x201F: "airpodsmax"
+        default: nil
+        }
+    }
+
+    /// The paired headphones and speakers that aren't among `outputs`, CoreAudio's rows, so can't play yet.
+    static func audioDevices(from output: ScriptOutput?, missingFrom outputs: [[String: String]]) -> [BluetoothDevice] {
+        guard output?.fields?["power"] != "off" else { return [] }
+        let listed = Set(outputs.compactMap { $0["address"] })
+        var ids = Set((output?.lists?["paired"] ?? []).filter { row in
+            ["headphones", "speaker"].contains(row["kind"]) && row["address"].map { !$0.isEmpty && !listed.contains($0) } == true
+        }.compactMap { $0["id"] })
+        return devices(from: output).filter { ids.remove($0.id) != nil }
+    }
+
+    static func kindAndIcon(minorType: String, name: String, product: Int? = nil) -> (kind: String, icon: String) {
+        if let icon = product.flatMap(airPodsIcon) { return ("headphones", icon) }
         if minorType.localizedCaseInsensitiveContains("keyboard") { return ("keyboard", "keyboard") }
         if minorType.localizedCaseInsensitiveContains("mouse") { return ("mouse", "computermouse") }
         if minorType.localizedCaseInsensitiveContains("trackpad") { return ("trackpad", "rectangle.and.hand.point.up.left") }

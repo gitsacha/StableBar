@@ -15,14 +15,13 @@ struct SoundDetails: View {
     let appearance: WidgetAppearance
     @Environment(\.audioMixerSample) private var sample
     private var mixer: AudioMixer { sample ?? .shared }
-    @State private var showsOutputs = false
+    @State private var explainsBluetooth = false
     @State private var showsInputs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            device(input: false, fields: fields, volume: context.values["volume"], devices: context.lists["devices"] ?? [],
-                   showsDevices: $showsOutputs)
+            device(input: false, fields: fields, volume: context.values["volume"], devices: outputs, showsDevices: .constant(true))
             if let input = context.providerOutput(DataSourceType.microphone.name) {
                 device(input: true, fields: input.fields ?? [:], volume: input.values?["volume"], devices: input.lists?["devices"] ?? [],
                        showsDevices: $showsInputs)
@@ -30,13 +29,24 @@ struct SoundDetails: View {
             if let playing = context.providerOutput(DataSourceType.nowPlaying.name)?.fields, let title = playing["title"], !title.isEmpty {
                 card { music(title: title, fields: playing) }
             }
-            if AudioMixer.isAvailable {
+            if AudioMixer.isAvailable, !mixer.state.shown.isEmpty || mixer.state.permission == .denied {
                 card { apps }
             }
             link("Sound Settings…", "x-apple.systempreferences:com.apple.preference.sound")
         }
-        .onAppear { mixer.start() }
+        .onAppear {
+            mixer.start()
+            context.refreshProvider(DataSourceType.bluetooth.name)
+        }
+        // Headphones that just connected have a charge to show.
+        .onChange(of: outputs.compactMap { $0["address"] }) { context.refreshProvider(DataSourceType.bluetooth.name) }
+        .onChange(of: bluetooth) { _, output in toggles.reconcileBluetooth(from: output) }
+        .onDisappear { toggles.closeBluetoothDevices() }
     }
+
+    private var outputs: [[String: String]] { context.lists["devices"] ?? [] }
+    private var bluetooth: ScriptOutput? { context.providerOutput(DataSourceType.bluetooth.name) }
+    private var toggles: QuickToggles { .shared }
 
     /// The cards' corners, which the highlights inside them share, from the theme's.
     private var cardRadius: Double { max(appearance.cornerRadius - 2, 0) }
@@ -64,8 +74,9 @@ struct SoundDetails: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        title(name, detail: fields["device"] ?? (input ? "No input" : "No output"))
-                        if devices.count > 1 {
+                        // The output list below shows which one plays.
+                        title(name, detail: input ? fields["device"] ?? "No input" : devices.isEmpty ? "No output" : nil)
+                        if input, devices.count > 1 {
                             RoundButton(symbol: "chevron.down", active: false, label: showsDevices.wrappedValue ? "Hide devices" : "Show devices",
                                         iconRotation: showsDevices.wrappedValue ? 180 : 0, appearance: appearance) {
                                 showsDevices.wrappedValue.toggle()
@@ -89,16 +100,36 @@ struct SoundDetails: View {
                                 }
                             }
                         }
+                    } else if !input, let device = fields["device"] {
+                        Text("Set the volume on \(device).").font(.system(size: 11)).opacity(0.6)
+                    }
+                    if input, let row = devices.first(where: { $0["selected"] == "true" }), row["transport"] == "bluetooth",
+                       let own = devices.first(where: { $0["transport"] == "builtIn" }), let id = own["id"] {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Headphones sound worse while an app uses their microphone.").font(.system(size: 11)).opacity(0.6)
+                                .fixedSize(horizontal: false, vertical: true)
+                            SoundLink(title: "Use \(own["name"] ?? "")", appearance: appearance) {
+                                context.runAction(.selectAudioDevice(id, input: true), ["VALUE": id])
+                            }
+                            .padding(.leading, -4)
+                        }
                     }
                 }
                 CollapsibleDetails(open: showsDevices.wrappedValue, radius: cardRadius, topGap: 10) {
                     VStack(spacing: 2) {
                         ForEach(devices, id: \.["id"]) { device in
                             let name = device["name"] ?? ""
-                            SoundDeviceRow(name: name, symbol: Self.deviceSymbol(named: name, input: input),
-                                           selected: device["selected"] == "true", radius: cardRadius, appearance: appearance) {
+                            let paired = input ? nil : Bluetooth.devices(from: bluetooth).first { $0.connected && $0.address == device["address"] }
+                            SoundDeviceRow(name: name, symbol: Self.symbol(for: device, paired: paired, input: input),
+                                           selected: device["selected"] == "true", radius: cardRadius, appearance: appearance,
+                                           detail: paired?.batteryDetail, lowBattery: Self.isLow(paired?.batteryDetail ?? "")) {
                                 // Sent as a control's value, so the popup stays open as Control Center's does.
                                 context.runAction(.selectAudioDevice(device["id"]!, input: input), ["VALUE": device["id"]!])
+                            }
+                        }
+                        if !input {
+                            ForEach(Bluetooth.audioDevices(from: bluetooth, missingFrom: devices)) { headphones in
+                                connectRow(headphones)
                             }
                         }
                     }
@@ -106,6 +137,49 @@ struct SoundDetails: View {
                 }
             }
         }
+    }
+
+    /// Headphones or a speaker that has to connect before it can play: a click connects it and plays through it.
+    @ViewBuilder private func connectRow(_ device: BluetoothDevice) -> some View {
+        let mode = toggles.bluetoothConnection.mode
+        let pending = if case let .pending(id, _, _) = mode { id == device.id } else { false }
+        let failure: String? = if case let .failed(id, _, message) = mode, id == device.id { message } else { nil }
+        SoundDeviceRow(name: device.name, symbol: device.icon, selected: false, radius: cardRadius, appearance: appearance,
+                       detail: failure ?? (pending ? "Connecting…" : "Not connected"), connects: true, pending: pending) {
+            guard let address = device.address else { return }
+            let name = device.name
+            // As disconnected even while its link is up without sound, which a click must not close.
+            let allowed = toggles.toggleBluetoothDevice(device.withConnected(false), connected: {
+                try await AudioMonitor.selectBluetoothOutput(address: address, name: name)
+            }) { context.refreshProvider(DataSourceType.bluetooth.name) }
+            explainsBluetooth = !allowed
+        }
+        .disabled(toggles.bluetoothConnection.isBusy)
+        if explainsBluetooth {
+            Text("Allow StableBar under Bluetooth to connect headphones from here.").font(.system(size: 11)).opacity(0.6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            link("Privacy & Security…", "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")
+        }
+    }
+
+    /// Whether a part that plays, so not the case, has 20% or less in a charge such as `L 76% · R 77% · Case 40%`.
+    nonisolated static func isLow(_ battery: String) -> Bool {
+        battery.split(separator: " · ").filter { !$0.hasPrefix("Case") }
+            .contains { part in Int(part.filter(\.isNumber)).map { $0 <= 20 } ?? false }
+    }
+
+    private static func symbol(for row: [String: String], paired: BluetoothDevice?, input: Bool) -> String {
+        if input { return "mic.fill" }
+        if let headphones = headphoneSymbol(for: row) { return headphones }
+        if let icon = paired?.icon, icon != BluetoothDevice.genericIcon { return icon }
+        return row["transport"] == "display" ? "display" : deviceSymbol(named: row["name"] ?? "", input: false)
+    }
+
+    /// The symbol for a device row that is headphones, by Apple's product ID, else by name; nil for anything else.
+    nonisolated static func headphoneSymbol(for row: [String: String]) -> String? {
+        if let icon = row["product"].flatMap(Int.init).flatMap(Bluetooth.airPodsIcon) { return icon }
+        let symbol = deviceSymbol(named: row["name"] ?? "", input: false)
+        return ["airpods", "airpodspro", "airpodsmax", "headphones"].contains(symbol) ? symbol : nil
     }
 
     nonisolated static func deviceSymbol(named name: String, input: Bool) -> String {
@@ -694,6 +768,12 @@ struct SoundDeviceRow: View {
     /// The corners of its highlight, the card's.
     let radius: Double
     let appearance: WidgetAppearance
+    /// A line under the name, such as headphones' charge.
+    var detail: String? = nil
+    var lowBattery = false
+    /// Whether a click connects the device first.
+    var connects = false
+    var pending = false
     let select: () -> Void
 
     var body: some View {
@@ -710,9 +790,22 @@ struct SoundDeviceRow: View {
                         .background(Circle().fill(selected ? AnyShapeStyle(appearance.accent) : AnyShapeStyle(appearance.foreground.opacity(0.12))))
                         .animation(.easeOut(duration: 0.2), value: selected)
                 }
-                Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                DrawnCheckmark(selected: selected, style: appearance.accent, size: 15, lineWidth: 2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(.system(size: 10.5)).monospacedDigit().lineLimit(2)
+                            .foregroundStyle(lowBattery ? AnyShapeStyle(.orange) : AnyShapeStyle(appearance.foreground.opacity(0.6)))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if pending {
+                    Spinner(size: 12)
+                } else if connects {
+                    Text("Connect").font(.system(size: 11, weight: .medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(appearance.foreground.opacity(0.1)))
+                } else {
+                    DrawnCheckmark(selected: selected, style: appearance.accent, size: 15, lineWidth: 2)
+                }
             }
             .padding(.horizontal, 6).padding(.vertical, symbol == nil ? 5 : 4)
             .hoverLensRow(fallbackFill: appearance.foreground.opacity(0.1), fallbackShape: RoundedRectangle(cornerRadius: radius))
