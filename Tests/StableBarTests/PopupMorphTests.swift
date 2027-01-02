@@ -439,4 +439,39 @@ struct PopupMorphTests {
             popup.close()
         }
     }
+
+    /// From one menu bar item in a popup to the next, their names' tooltip morphs. The card draws its background, so it
+    /// belongs over the popup, like the tooltips themselves, and under their text.
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "A Mac with Reduce Motion on never morphs"))
+    func aTooltipMorphingInsideAPopupStaysInFrontOfIt() throws {
+        let configuration = try JSONDecoder().decode(Configuration.self, from: Data(#"""
+        {"popupDefaults":{"background":"#202020","shadowColor":"#00000080","shadowRadius":10},
+         "widgets":[{"id":"items","type":"text","text":"Items","position":"right"}]}
+        """#.utf8))
+        let springs = SpringClock(manual: true)
+        let popup = WidgetPopup(present: { _, _ in }, springClock: springs)
+        let store = BarStore(configurationURL: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), popup: popup)
+        store.configuration = configuration
+        store.barPresentation.preparePresentations()
+        defer { store.stop() }
+        // On the first display whichever one has the focus, so the panel is always on a screen.
+        let origin = try #require(NSScreen.screens.first).frame.origin
+        let parent = PopupPanel(contentRect: CGRect(x: origin.x + 300, y: origin.y + 300, width: 200, height: 60),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        defer { parent.close() }
+        let anchors = [NSView(frame: CGRect(x: 10, y: 10, width: 30, height: 30)), NSView(frame: CGRect(x: 120, y: 10, width: 30, height: 30))]
+        for anchor in anchors { parent.contentView!.addSubview(anchor) }
+        defer { popup.close() }
+        for (name, anchor) in zip(["1Password", "Shottr"], anchors) {
+            popup.showTooltip(name, widget: configuration.widgets[0], defaults: configuration.popupDefaults.popupStyle(over: configuration.defaults),
+                              store: store, anchor: anchor)
+        }
+        let card = try #require(popup.morphCard).window
+        let titles = (parent.childWindows ?? []).map(\.title)
+        #expect(titles == ["items tooltip morph shadow", "items tooltip morph", "items tooltip", "items tooltip shadow", "items tooltip"])
+        #expect(card.parent === parent)
+        springs.advance(3)
+        #expect(popup.morphCard == nil)
+    }
 }

@@ -873,8 +873,14 @@ final class WidgetPopup {
         if pinsAgain { pin() }
     }
 
+    /// Keeps the popup's windows over the popup it opened in, from back to front. A morph's card draws the background of
+    /// both popups it travels between, so it comes along, under them.
     private func attachToParentPopup() {
-        for window in [shadowWindow, panel].compactMap({ $0 }) { parentPopup?.addChildWindow(window, ordered: .above) }
+        guard let parentPopup else { return }
+        for window in [morph?.shadow?.window, morph?.window, morph?.from, shadowWindow, panel].compactMap({ $0 }) {
+            window.parent?.removeChildWindow(window)
+            parentPopup.addChildWindow(window, ordered: .above)
+        }
     }
 
     /// Moves and reshapes the open popup or tooltip `from` into `panel`, the next one on the same bar: a card with the
