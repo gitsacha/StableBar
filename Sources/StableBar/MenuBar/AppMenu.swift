@@ -62,6 +62,7 @@ final class AppMenu: NSObject {
     @ObservationIgnored let mirror: MenuBarItemMirror
     @ObservationIgnored let tracking = AppMenuTracking()
     @ObservationIgnored let activity = MenuBarItemActivity()
+    @ObservationIgnored private let spacer = MenuBarSpacer()
     @ObservationIgnored var hidesMenuBar = false {
         didSet { if hidesMenuBar != oldValue { menuBar.setHidden(hidesMenuBar) } }
     }
@@ -84,6 +85,7 @@ final class AppMenu: NSObject {
         isTrusted = checkAccess()
         mirror = MenuBarItemMirror(readAttribute: readAttribute)
         super.init()
+        mirror.isPaused = { [weak self] in self.map { $0.revealedPresses > 0 } ?? true }
         mirror.items = { [weak self] in self?.menuBarItems ?? [] }
         mirror.requestRead = { [weak self] in self?.refreshLiveItems() }
         mirror.changed = { [weak self] in self?.activity.changed($0) }
@@ -377,12 +379,13 @@ final class AppMenu: NSObject {
         if let item = menuBarItems.first(where: { CFEqual($0.entry.element, element) }) { activity.clicked(item) }
     }
 
-    /// Presses a menu's entry, or clicks an item in the macOS menu bar with `modifiers` held.
-    func press(_ entry: AppMenuEntry, modifiers: NSEvent.ModifierFlags = []) {
+    /// Presses a menu's entry, or clicks an item in the macOS menu bar with `modifiers` held. `x` is the middle of the icon
+    /// clicked on the bar, in global display coordinates, which the item's menu then opens under.
+    func press(_ entry: AppMenuEntry, under x: CGFloat? = nil, modifiers: NSEvent.ModifierFlags = []) {
         let element = entry.element
         clicked(element)
         if let display = entry.menuBarDisplay {
-            pressInMenuBar(element, on: display, modifiers: modifiers)
+            pressInMenuBar(element, on: display, modifiers: modifiers, under: x)
         } else {
             Task {
                 // An app can drop a command that arrives before its window has the keyboard back from a menu that took it.
@@ -399,7 +402,7 @@ final class AppMenu: NSObject {
         }
     }
 
-    func pressUnlessOpen(_ entry: AppMenuEntry, modifiers: NSEvent.ModifierFlags = []) {
+    func pressUnlessOpen(_ entry: AppMenuEntry, under x: CGFloat? = nil, modifiers: NSEvent.ModifierFlags = []) {
         var pid: pid_t = 0
         AXUIElementGetPid(entry.element, &pid)
         if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == menuBarAgentID,
@@ -408,12 +411,12 @@ final class AppMenu: NSObject {
         }
         if let pressedItem, CFEqual(pressedItem, entry.element), showsPanel(pid) { return }
         pressedItem = entry.element
-        press(entry, modifiers: modifiers)
+        press(entry, under: x, modifiers: modifiers)
     }
 
     /// Right-clicks the item in the macOS menu bar: Accessibility only offers a press, which apps take as a left click.
     /// It waits for the right button to come up first, so that a menu the click opens isn't open under a held button.
-    func rightClick(_ entry: AppMenuEntry, modifiers: NSEvent.ModifierFlags = []) {
+    func rightClick(_ entry: AppMenuEntry, under x: CGFloat? = nil, modifiers: NSEvent.ModifierFlags = []) {
         guard let display = entry.menuBarDisplay else { return press(entry) }
         clicked(entry.element)
         let mouse = mouse, sleep = sleep
@@ -425,17 +428,18 @@ final class AppMenu: NSObject {
                 }
                 return false
             }.value
-            if released { pressInMenuBar(entry.element, on: display, rightClick: true, modifiers: modifiers) }
+            if released { pressInMenuBar(entry.element, on: display, rightClick: true, modifiers: modifiers, under: x) }
         }
     }
 
     private func pressInMenuBar(_ item: AXUIElement, on display: CGDirectDisplayID, rightClick: Bool = false,
-                                modifiers: NSEvent.ModifierFlags = []) {
+                                modifiers: NSEvent.ModifierFlags = [], under x: CGFloat? = nil) {
         let top = CGDisplayBounds(display).minY
         let readAttribute = readAttribute, sleep = sleep, menuBar = menuBar
         let button: CGMouseButton = rightClick ? .right : .left
         Task {
-            if await Task.detached(operation: { menuBar.shows(display) }).value {
+            // With Always hide, a menu bar that shows is invisible too, so its items can still move.
+            if !hidesMenuBar || x == nil, await Task.detached(operation: { menuBar.shows(display) }).value {
                 await clickInMenuBar(item, on: display, button: button, modifiers: modifiers)
                 return
             }
@@ -450,6 +454,7 @@ final class AppMenu: NSObject {
                     try? await sleep(.milliseconds(20))
                 }
             }.value
+            if let x { await align(item, under: x) }
             await clickInMenuBar(item, on: display, button: button, modifiers: modifiers)
             menuBar.setShown(false, display)
             await Task.detached {
@@ -459,8 +464,42 @@ final class AppMenu: NSObject {
                     try? await sleep(.milliseconds(100))
                 }
             }.value
+            if press == menuBarPresses, spacer.shift > 0 {
+                spacer.shift = 0
+                // Until macOS has put the items back, their places can't be read.
+                try? await sleep(.milliseconds(100))
+            }
             revealedPresses -= 1
             if press == menuBarPresses, !hidesMenuBar { menuBar.setHidden(false) }
+        }
+    }
+
+    /// Moves an app's item under the icon clicked on the bar, while the menu bar is invisible. macOS's own items open their
+    /// panels where they're clicked.
+    private func align(_ item: AXUIElement, under x: CGFloat) async {
+        guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier,
+              let found = menuBarItems.first(where: { CFEqual($0.entry.element, item) }), found.bundleID != "com.apple.controlcenter"
+        else { return }
+        let readAttribute = readAttribute, sleep = sleep
+        if spacer.shift > 0 {
+            spacer.shift = 0
+            try? await sleep(.milliseconds(100))
+        }
+        let places = {
+            try? await BlockingWork.run { (frame(of: item, readAttribute), menuBarOverflows(agent: agent, readAttribute).map(\.area)) }
+        }
+        guard let (start, folded) = await places(), !start.isEmpty else { return }
+        let shift = MenuBarSpacer.shift(of: start, to: x, folded: folded)
+        guard shift > 0 else { return }
+        spacer.shift = shift
+        for _ in 0..<15 {
+            try? await sleep(.milliseconds(20))
+            if let (now, _) = await places(), !now.isEmpty, now.minX <= start.minX - shift + 2 { break }
+        }
+        // macOS can fold the item after all, when the menu bar was nearly full; its menu then opens where it was.
+        if let (now, folded) = await places(), now.isEmpty || folded.contains(where: { $0.contains(CGPoint(x: now.midX, y: now.midY)) }) {
+            spacer.shift = 0
+            try? await sleep(.milliseconds(100))
         }
     }
 

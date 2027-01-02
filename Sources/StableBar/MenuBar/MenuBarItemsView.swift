@@ -100,7 +100,7 @@ struct MenuBarItemsView: View {
             store.popup.toggle(store.appMenu.popup(forMenuBarItem: item.entry.element), widget: widget, defaults: defaults, store: store, anchor: anchor)
         } else if store.barEditing.allowsWidgetActions {
             store.popup.close()
-            store.appMenu.pressUnlessOpen(item.entry, modifiers: NSEvent.modifierFlags)
+            store.appMenu.pressUnlessOpen(item.entry, under: anchor.globalMidX, modifiers: NSEvent.modifierFlags)
         }
     }
 
@@ -111,7 +111,7 @@ struct MenuBarItemsView: View {
             open(item, anchor: anchor)
         } else if store.barEditing.allowsWidgetActions {
             store.popup.close()
-            store.appMenu.rightClick(item.entry, modifiers: NSEvent.modifierFlags)
+            store.appMenu.rightClick(item.entry, under: anchor.globalMidX, modifiers: NSEvent.modifierFlags)
         }
     }
 }

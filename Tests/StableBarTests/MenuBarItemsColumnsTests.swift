@@ -80,13 +80,13 @@ func menuBarItemsColumnsRejectsInvalidValues(value: String) {
 
     let wrapped = NSHostingView(rootView: MenuBarItemsRow(
         arrangement: MenuBarRowArrangement(items, columns: 4, live: false), mirror: nil, appearance: appearance, openAnchor: nil,
-        open: { _, _ in }, hover: { _, _, _ in }, press: { _ in }, rightClick: { _ in }, place: { _, _ in },
+        open: { _, _ in }, hover: { _, _, _ in }, press: { _, _ in }, rightClick: { _ in }, place: { _, _ in },
         rearrange: { row, _, _ in (Array(row.indices), nil) }, widen: { _ in 0 }))
     #expect(wrapped.fittingSize == NSSize(width: 4 * 28, height: 3 * 28))
 
     let singleLine = NSHostingView(rootView: MenuBarItemsRow(
         arrangement: MenuBarRowArrangement(items, columns: nil, live: false), mirror: nil, appearance: appearance, openAnchor: nil,
-        open: { _, _ in }, hover: { _, _, _ in }, press: { _ in }, rightClick: { _ in }, place: { _, _ in },
+        open: { _, _ in }, hover: { _, _, _ in }, press: { _, _ in }, rightClick: { _ in }, place: { _, _ in },
         rearrange: { row, _, _ in (Array(row.indices), nil) }, widen: { _ in 0 }))
     #expect(singleLine.fittingSize == NSSize(width: 10 * 28, height: 28))
 }

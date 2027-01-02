@@ -55,7 +55,7 @@ struct BlockContext {
     /// beside the block.
     var openSubmenu: (AXUIElement?, NSView) -> OpenAppMenu? = { _, _ in nil }
     /// Presses an app menu block's item.
-    var pressMenuItem: (AppMenuEntry) -> Void = { _ in }
+    var pressMenuItem: (AppMenuEntry, CGFloat?) -> Void = { _, _ in }
     /// Right-clicks a menu bar item in the macOS menu bar.
     var rightClickMenuBarItem: (AppMenuEntry) -> Void = { _ in }
     var openMenuBarItem: (AXUIElement?, NSView) -> Void = { _, _ in }
@@ -545,7 +545,7 @@ struct PopupBlockView: View {
                 UpdateDetails(update: update, version: version, appearance: appearance)
             }
         case let .appMenu(menu):
-            AppMenuList(menu: menu, appearance: appearance, openSubmenu: context.openSubmenu, press: context.pressMenuItem)
+            AppMenuList(menu: menu, appearance: appearance, openSubmenu: context.openSubmenu, press: { context.pressMenuItem($0, nil) })
         case let .menuBarItems(row, mirror):
             MenuBarItemsRow(arrangement: row, mirror: mirror, appearance: appearance, openAnchor: context.menuBarItemAnchor,
                             open: context.openMenuBarItem, hover: context.hoverMenuBarItem, press: context.pressMenuItem,
