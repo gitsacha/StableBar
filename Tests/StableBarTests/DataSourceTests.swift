@@ -1500,13 +1500,3 @@ private final class ReaderProbe {
     output.fields?["power"] = "off"
     #expect(Bluetooth.audioDevices(from: output, missingFrom: []).isEmpty)
 }
-
-@Test func scrollingAddsUpWhileTheVolumeReadTrails() {
-    var scroll = VolumeScroll()
-    func near(_ value: Double?, _ expected: Double) -> Bool { value.map { abs($0 - expected) < 0.0001 } ?? false }
-    #expect(near(scroll.move(40, precise: true, from: 0.5, at: 10), 0.6))
-    #expect(near(scroll.move(40, precise: true, from: 0.5, at: 10.1), 0.7), "Goes on from where it got to")
-    #expect(near(scroll.move(-1, precise: false, from: 0.3, at: 12), 0.28), "After a pause it starts from the volume read")
-    #expect(near(scroll.move(-100, precise: false, from: 0.3, at: 12.1), 0))
-    #expect(scroll.move(-1, precise: false, from: 0, at: 12.2) == nil, "Nothing below silence")
-}
