@@ -2020,7 +2020,7 @@
               "type": "null"
             }
           ],
-          "description": "How many recently clicked or changed menu bar items a menuBarItems widget shows beside its symbol, each for ten minutes. Omit or 0 for none."
+          "description": "How many recently clicked or changed menu bar items a menuBarItems widget shows beside its symbol, each for a minute. Omit or 0 for none."
         },
         "tiles": {
           "type": [

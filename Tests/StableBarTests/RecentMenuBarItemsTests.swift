@@ -6,15 +6,15 @@ import Testing
 private let start = Date(timeIntervalSince1970: 1_000_000)
 private func look(_ title: String = "App", _ width: Int = 30) -> RecentMenuBarItems.Look { .init(title: title, width: width) }
 
-@Test func recentItemsComeFromClicksAndLeaveAfterTenMinutes() {
+@Test func recentItemsComeFromClicksAndLeaveAfterAMinute() {
     var items = RecentMenuBarItems()
     items.clicked("a", at: start)
-    items.clicked("b", at: start + 60)
-    #expect(items.keys(at: start + 60) == ["b", "a"])
-    items.clicked("a", at: start + 90)
-    #expect(items.keys(at: start + 90) == ["a", "b"])
-    #expect(items.keys(at: start + 665) == ["a"])
-    #expect(items.keys(at: start + 700).isEmpty)
+    items.clicked("b", at: start + 30)
+    #expect(items.keys(at: start + 30) == ["b", "a"])
+    items.clicked("a", at: start + 45)
+    #expect(items.keys(at: start + 45) == ["a", "b"])
+    #expect(items.keys(at: start + 95) == ["a"])
+    #expect(items.keys(at: start + 110).isEmpty)
 }
 
 @Test func recentItemsNoticeChangesButNotTheFirstReading() {

@@ -12,7 +12,7 @@ struct RecentMenuBarItems {
     }
 
     /// How long an item stays after its last click or change.
-    static let stay: TimeInterval = 600
+    static let stay: TimeInterval = 60
     /// An item missing this long counts as new when it's back; a shorter gap is a reading that timed out.
     static let absence: TimeInterval = 20
     /// How long an app that just started may add and draw its item without making it recent.
