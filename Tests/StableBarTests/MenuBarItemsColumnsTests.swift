@@ -126,3 +126,16 @@ func menuBarItemsColumnsRejectsInvalidValues(value: String) {
     #expect(editor.properties(for: "items") == ["id": .string("items"), "type": .string("menuBarItems"), "position": .string("right")])
     #expect(editor.error == nil)
 }
+
+@Test @MainActor func aClickOnTheEmptyBarAnchorsTheRowUnderThePointer() throws {
+    let view = EmptyBarClickView(frame: NSRect(x: 0, y: 0, width: 1500, height: 32))
+    var clicked: [(time: TimeInterval, frame: NSRect)] = []
+    view.click = { clicked.append(($0.timestamp, $1.frame)) }
+    for (time, x) in [(1.0, 700.0), (2.0, 900.0)] {
+        view.mouseDown(with: try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: 10), modifierFlags: [], timestamp: time,
+                                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
+    #expect(clicked.map(\.time) == [1, 2])
+    #expect(clicked.map(\.frame.midX) == [700, 900])
+    #expect(clicked.allSatisfy { $0.frame.height == 32 })
+}
